@@ -226,7 +226,7 @@ final class Controller {
     }
 
     private func collapseShape() {
-        s.width = s.notchWidth; s.height = s.notchHeight; s.topR = 4; s.bottomR = 8
+        s.width = s.notchWidth; s.height = s.notchHeight; s.topR = 0; s.bottomR = 10
     }
 
     // MARK: Window strategy

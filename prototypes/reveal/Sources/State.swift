@@ -20,7 +20,7 @@ enum WindowMode: String, CaseIterable { case fixedLarge = "Fixed large", snap = 
 
 final class AppState: ObservableObject {
     // Settings (HUD)
-    @Published var variant: Variant = .springGrow
+    @Published var variant: Variant = .contentDriven
     @Published var hotKeyIndex = 0
     @Published var hotKeyStatus = ""
     @Published var notchMode: NotchMode = .click
@@ -33,8 +33,8 @@ final class AppState: ObservableObject {
     // Shape (Launcher)
     @Published var width: CGFloat = 200 // body width, excluding the top flares
     @Published var height: CGFloat = 32
-    @Published var topR: CGFloat = 4
-    @Published var bottomR: CGFloat = 8
+    @Published var topR: CGFloat = 0
+    @Published var bottomR: CGFloat = 10
     @Published var contentVisible = false
     @Published var notchWidth: CGFloat = 200
     @Published var notchHeight: CGFloat = 32
@@ -74,8 +74,8 @@ final class AppState: ObservableObject {
     func collapse() {
         width = notchWidth
         height = notchHeight
-        topR = 4
-        bottomR = 8
+        topR = 0
+        bottomR = 10
         contentVisible = false
     }
 

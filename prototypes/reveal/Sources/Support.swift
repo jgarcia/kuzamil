@@ -129,7 +129,7 @@ final class HotZoneView: NSView {
     var outline = false { didSet { needsDisplay = true } }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.setFill()
+        NSColor.black.withAlphaComponent(0.01).setFill() // near-invisible: keeps the hardware corners, still catches clicks
         bounds.fill()
         if outline {
             NSColor.systemRed.setStroke()

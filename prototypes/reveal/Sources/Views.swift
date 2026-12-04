@@ -38,13 +38,13 @@ struct LauncherView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        ZStack(alignment: .top) {
-            NotchShape(topRadius: s.topR, bottomRadius: s.bottomR).fill(Color.black)
-            content
-                .opacity(s.contentVisible ? 1 : 0)
-        }
-        .frame(width: s.width + 2 * s.topR, height: s.height)
-        .clipShape(NotchShape(topRadius: s.topR, bottomRadius: s.bottomR))
+        // Content is taller than the visible shape; pin it to the top (a plain .frame centres it and
+        // pushes the search field and the top flares above the screen edge). The fill takes the frame's exact size.
+        content
+            .opacity(s.contentVisible ? 1 : 0)
+            .frame(width: s.width + 2 * s.topR, height: s.height, alignment: .top)
+            .background(NotchShape(topRadius: s.topR, bottomRadius: s.bottomR).fill(Color.black))
+            .clipShape(NotchShape(topRadius: s.topR, bottomRadius: s.bottomR))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
         .onChange(of: s.focusToken) { focused = true }

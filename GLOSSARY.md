@@ -26,3 +26,22 @@ _Avoid_: Nylon, Dynamic Island
 **Plugin**:
 An add-on that contributes commands or results to the **Launcher**; one that talks to another application (such as Rex) is still just a **Plugin**.
 _Avoid_: Connector, extension, integration
+
+**Root**:
+The **Launcher** with no **Scope** entered, where every **Plugin** may contribute **Results**.
+
+**Scope**:
+A state of the **Launcher** in which a single **Plugin** answers what the user types; Scopes are entered from a **Command** or an **Action**, and stack.
+_Avoid_: Mode, context
+
+**Command**:
+A named entry a **Plugin** declares, found by name and picked either to run at once or to enter a **Scope**.
+_Avoid_: Action, verb
+
+**Result**:
+An item shown in the **Launcher** for a query, contributed by a **Plugin**.
+_Avoid_: Item, row, hit
+
+**Action**:
+What picking a **Result** does: one primary Action, plus secondary Actions reached with modifier keys.
+_Avoid_: Command

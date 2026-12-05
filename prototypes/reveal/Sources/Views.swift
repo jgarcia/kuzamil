@@ -53,7 +53,7 @@ struct LauncherView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: s.notchHeight)
+            Color.clear.frame(height: s.topInset)
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.6))
                 TextField("Search apps…", text: $s.query)
@@ -86,7 +86,7 @@ struct LauncherView: View {
 
 extension AppState {
     /// Content is laid out at full size and revealed by the clip, so it never reflows mid-animation.
-    var expandedHeightForLayout: CGFloat { notchHeight + barHeight + 6 * rowHeight + 12 }
+    var expandedHeightForLayout: CGFloat { topInset + barHeight + 6 * rowHeight + 12 }
 }
 
 // MARK: HUD
@@ -95,16 +95,37 @@ struct HUDView: View {
     @ObservedObject var s: AppState
     var cycleVariant: (Int) -> Void
     var cycleHotKey: (Int) -> Void
+    var cycleOrigin: (Int) -> Void
     var summon: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("PROTOTYPE · Reveal from the Notch (kuzamil #5)").font(.caption.bold()).foregroundStyle(.secondary)
+            Text("PROTOTYPE · Reveal from the Notch (kuzamil #5) and from a non-notched top-center Origin (kuzamil #8)").font(.caption.bold()).foregroundStyle(.secondary)
             HStack {
                 Button("◀") { cycleVariant(-1) }
                 Text("\(s.variant.key) · \(s.variant.name)").font(.callout.bold()).frame(maxWidth: .infinity)
                 Button("▶") { cycleVariant(1) }
             }
+            HStack {
+                Button("◀") { cycleOrigin(-1) }
+                Text("Origin \(s.originStyle.key) · \(s.originStyle.name)").font(.callout.bold()).frame(maxWidth: .infinity)
+                Button("▶") { cycleOrigin(1) }
+            }
+            HStack {
+                Text("Rest width \(Int(s.restWidth))")
+                Slider(value: $s.restWidth, in: 150...300, step: 5).frame(width: 150)
+                Text("Rest height \(Int(s.restHeight))")
+                Slider(value: $s.restHeight, in: 0...40, step: 1).frame(width: 120)
+                Spacer()
+            }
+            HStack {
+                Picker("Click zone", selection: $s.clickZone) { ForEach(ClickZone.allCases, id: \.self) { Text($0.rawValue) } }
+                    .pickerStyle(.segmented).frame(width: 330)
+                Spacer()
+                Toggle("Band over menu bar", isOn: $s.bandWhenOpen)
+                Toggle("Top flares", isOn: $s.flares)
+            }
+            Divider()
             HStack {
                 Text("Hotkey")
                 Button("◀") { cycleHotKey(-1) }
@@ -113,7 +134,7 @@ struct HUDView: View {
                 Spacer()
                 Text("Notch")
                 Picker("", selection: $s.notchMode) { ForEach(NotchMode.allCases, id: \.self) { Text($0.rawValue) } }
-                    .pickerStyle(.segmented).frame(width: 130)
+                    .pickerStyle(.segmented).frame(width: 170)
             }
             HStack {
                 Picker("Window", selection: $s.windowMode) { ForEach(WindowMode.allCases, id: \.self) { Text($0.rawValue) } }
@@ -143,7 +164,7 @@ struct HUDView: View {
             }
         }
         .padding(14)
-        .frame(width: 640, height: 470, alignment: .top)
+        .frame(width: 680, height: 590, alignment: .top)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.orange, lineWidth: 2))
     }

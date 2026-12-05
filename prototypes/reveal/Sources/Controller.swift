@@ -47,6 +47,16 @@ final class Controller {
                 s.hotKeyIndex = (s.hotKeyIndex + d + hotKeyChoices.count) % hotKeyChoices.count
                 registerHotKey()
             },
+            cycleOrigin: { [unowned self] d in
+                if s.isOpen { dismiss("origin change") }
+                let n = OriginStyle.allCases.count
+                s.originStyle = OriginStyle(rawValue: (s.originStyle.rawValue + d + n) % n)!
+                switch s.originStyle { // presets; the sliders adjust from here
+                case .pill: s.restHeight = max(menuBarHeight(Geometry.screenUnderMouse()), 24)
+                case .lip: s.restHeight = 4
+                case .nothing, .belowMenuBar: break
+                }
+            },
             summon: { [unowned self] in show(source: "HUD timer") }
         ))
         hud.contentView = hv
@@ -78,11 +88,18 @@ final class Controller {
             placeHUD()
         }
 
+        let rebuild: () -> Void = { [unowned self] in DispatchQueue.main.async { self.buildHotZones() } }
+        s.$originStyle.dropFirst().sink { _ in rebuild() }.store(in: &bag)
+        s.$restWidth.dropFirst().sink { _ in rebuild() }.store(in: &bag)
+        s.$restHeight.dropFirst().sink { _ in rebuild() }.store(in: &bag)
+        s.$clickZone.dropFirst().sink { _ in rebuild() }.store(in: &bag)
+        s.$notchMode.dropFirst().sink { _ in rebuild() }.store(in: &bag)
         s.$showHotZone.sink { [unowned self] v in hotZones.forEach { $0.1.outline = v } }.store(in: &bag)
         s.$hideFromRecording.sink { [unowned self] v in panel.sharingType = v ? .none : .readOnly }.store(in: &bag)
 
         Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [unowned self] _ in refreshState() }
-        s.log("ready. Summon with \(hotKeyChoices[s.hotKeyIndex].label) or by clicking the Notch.")
+        s.restHeight = max(menuBarHeight(Geometry.screenUnderMouse()), 24)
+        s.log("ready. Summon with \(hotKeyChoices[s.hotKeyIndex].label) or by clicking the Origin.")
     }
 
     // MARK: Summon
@@ -98,10 +115,19 @@ final class Controller {
         hotZones.forEach { $0.0.orderOut(nil) }
         hotZones = []
         for screen in NSScreen.screens {
-            let o = Geometry.origin(for: screen)
-            guard o.hasNotch else { continue }
+            let o = origin(for: screen)
+            var zone = o.rect
             let p = PassivePanel(level: launcherLevel)
             let v = HotZoneView()
+            if !o.hasNotch {
+                // Synthetic rest shape (pill / lip) plus a click zone that may be taller than it. Always at the screen's top edge.
+                let restH = o.rect.height
+                let zh = s.notchMode == .off ? restH : max(restH, s.clickZone == .edge ? 2 : max(o.menuBar, 24))
+                guard zh >= 1 else { continue }
+                zone = NSRect(x: o.rect.minX, y: screen.frame.maxY - zh, width: o.rect.width, height: zh)
+                v.restHeight = restH
+                p.ignoresMouseEvents = s.notchMode == .off
+            }
             v.outline = s.showHotZone
             v.onClick = { [unowned self] in
                 s.log("Notch click (mode \(s.notchMode.rawValue))")
@@ -115,12 +141,10 @@ final class Controller {
             }
             v.onExit = { [unowned self] in hoverWork?.cancel() }
             p.contentView = v
-            p.setFrame(o.rect, display: true)
+            p.setFrame(zone, display: true)
             p.orderFrontRegardless()
             hotZones.append((p, v))
-            s.log("hot zone on \(screen.localizedName): \(fmt(o.rect))")
         }
-        if hotZones.isEmpty { s.log("no notched screen found") }
     }
 
     func toggle(source: String) {
@@ -132,9 +156,10 @@ final class Controller {
         gen += 1
         lastShowSource = source
         previousApp = NSWorkspace.shared.frontmostApplication
-        let o = Geometry.origin(for: Geometry.screenUnderMouse())
+        let o = origin(for: Geometry.screenUnderMouse())
         s.notchWidth = o.rect.width
         s.notchHeight = o.rect.height
+        s.topInset = o.topInset
         s.query = ""
         withTransaction(Transaction(animation: nil)) { s.collapse() }
 
@@ -158,13 +183,13 @@ final class Controller {
         switch s.variant {
         case .springGrow:
             withAnimation(.spring(response: 0.38 * k, dampingFraction: 0.78)) {
-                s.width = s.expandedWidth; s.height = s.expandedHeight; s.topR = 10; s.bottomR = 22
+                s.width = s.expandedWidth; s.height = s.expandedHeight; s.topR = s.openTopR; s.bottomR = 22
             }
             after(0.08 * k, g) { withAnimation(.easeOut(duration: 0.2 * k)) { self.s.contentVisible = true } }
             total = 0.5 * k
         case .sidewaysThenDown:
             withAnimation(.easeOut(duration: 0.16 * k)) {
-                s.width = s.expandedWidth; s.height = s.notchHeight + s.barHeight; s.topR = 10; s.bottomR = 16
+                s.width = s.expandedWidth; s.height = s.topInset + s.barHeight; s.topR = s.openTopR; s.bottomR = 16
             }
             after(0.1 * k, g) { withAnimation(.easeOut(duration: 0.15 * k)) { self.s.contentVisible = true } }
             after(0.16 * k, g) {
@@ -175,7 +200,7 @@ final class Controller {
             total = 0.6 * k
         case .contentDriven:
             withAnimation(.spring(response: 0.34 * k, dampingFraction: 0.8)) {
-                s.width = s.expandedWidth; s.height = s.expandedHeight; s.topR = 10; s.bottomR = 20
+                s.width = s.expandedWidth; s.height = s.expandedHeight; s.topR = s.openTopR; s.bottomR = 20
             }
             after(0.08 * k, g) { withAnimation(.easeOut(duration: 0.18 * k)) { self.s.contentVisible = true } }
             total = 0.45 * k
@@ -212,7 +237,7 @@ final class Controller {
             withAnimation(.spring(response: 0.28 * k, dampingFraction: 1.0)) { collapseShape() }
             total = 0.32 * k
         case .sidewaysThenDown:
-            withAnimation(.easeIn(duration: 0.14 * k)) { s.height = s.notchHeight + s.barHeight; s.bottomR = 16 }
+            withAnimation(.easeIn(duration: 0.14 * k)) { s.height = s.topInset + s.barHeight; s.bottomR = 16 }
             after(0.14 * k, g) { withAnimation(.easeIn(duration: 0.14 * k)) { self.collapseShape() } }
             total = 0.3 * k
         }
@@ -233,18 +258,35 @@ final class Controller {
 
     func currentOrigin() -> OriginInfo {
         let screen = panel.screen ?? Geometry.screenUnderMouse()
-        return Geometry.origin(for: screen)
+        return origin(for: screen)
+    }
+
+    func menuBarHeight(_ screen: NSScreen) -> CGFloat { screen.frame.maxY - screen.visibleFrame.maxY } // 0 when the menu bar auto-hides
+
+    /// The Origin for a screen: the Notch if it has one, otherwise a top-center rect built from the HUD settings.
+    func origin(for screen: NSScreen) -> OriginInfo {
+        var o = Geometry.origin(for: screen)
+        if o.hasNotch { o.topInset = o.rect.height; return o }
+        let f = screen.frame
+        let mb = menuBarHeight(screen)
+        let style = s.originStyle
+        let h: CGFloat = (style == .pill || style == .lip) ? s.restHeight : 0
+        let drop: CGFloat = style == .belowMenuBar ? mb : 0
+        o.rect = NSRect(x: f.midX - s.restWidth / 2, y: f.maxY - drop - h, width: s.restWidth, height: h)
+        o.topInset = style == .belowMenuBar ? 0 : (s.bandWhenOpen ? max(mb, style == .pill ? h : 0) : 0)
+        o.menuBar = mb
+        return o
     }
 
     func bigFrame(_ o: OriginInfo) -> NSRect {
-        NSRect(x: o.rect.midX - bigSize.width / 2, y: o.screen.frame.maxY - bigSize.height, width: bigSize.width, height: bigSize.height)
+        NSRect(x: o.rect.midX - bigSize.width / 2, y: o.rect.maxY - bigSize.height, width: bigSize.width, height: bigSize.height)
     }
 
     func snapIfNeeded() {
         guard s.windowMode == .snap, s.isOpen, !animating else { return }
         let o = currentOrigin()
         let w = s.width + 2 * s.topR, h = s.height
-        panel.setFrame(NSRect(x: o.rect.midX - w / 2, y: o.screen.frame.maxY - h, width: w, height: h), display: true)
+        panel.setFrame(NSRect(x: o.rect.midX - w / 2, y: o.rect.maxY - h, width: w, height: h), display: true)
     }
 
     // MARK: Diagnostics
@@ -252,13 +294,14 @@ final class Controller {
     func refreshState() {
         let fr = panel.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
         let mouseScreen = Geometry.screenUnderMouse()
-        let o = Geometry.origin(for: mouseScreen)
+        let o = origin(for: mouseScreen)
         s.stateLines = [
             "launcher: open=\(s.isOpen) visible=\(panel.isVisible) key=\(panel.isKeyWindow) onActiveSpace=\(panel.isOnActiveSpace) firstResponder=\(fr)",
             "window: \(fmt(panel.frame)) (\(s.windowMode.rawValue))  sharingType=\(panel.sharingType == .none ? "none" : "readOnly")",
             "NSApp.isActive=\(NSApp.isActive)  frontmost=\(frontName())  previous=\(previousApp?.localizedName ?? "-")",
             "Secure Input on=\(IsSecureEventInputEnabled())  space changes=\(spaceChanges)  last summon: \(lastShowSource)",
-            "mouse screen: \(mouseScreen.localizedName)  notch=\(o.hasNotch) \(fmt(o.rect))",
+            "mouse screen: \(mouseScreen.localizedName)  notch=\(o.hasNotch) rest \(fmt(o.rect))  menu bar=\(Int(o.menuBar)) pt  top inset=\(Int(o.topInset)) pt",
+            "hot zones: " + (hotZones.isEmpty ? "none" : hotZones.map { fmt($0.0.frame) }.joined(separator: " ")),
         ]
     }
 

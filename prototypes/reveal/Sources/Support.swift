@@ -7,8 +7,10 @@ import SwiftUI
 
 struct OriginInfo {
     let screen: NSScreen
-    let rect: NSRect // global coordinates, bottom-left origin
+    var rect: NSRect // the shape at rest; global coordinates, bottom-left origin
     let hasNotch: Bool
+    var topInset: CGFloat = 0
+    var menuBar: CGFloat = 0
 }
 
 enum Geometry {
@@ -127,10 +129,25 @@ final class HotZoneView: NSView {
     var onEnter: (() -> Void)?
     var onExit: (() -> Void)?
     var outline = false { didSet { needsDisplay = true } }
+    var restHeight: CGFloat = 0 // > 0: draw a synthetic black rest shape this tall at the top (non-notched screens)
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.black.withAlphaComponent(0.01).setFill() // near-invisible: keeps the hardware corners, still catches clicks
         bounds.fill()
+        if restHeight > 0 {
+            let r = NSRect(x: bounds.minX, y: bounds.maxY - restHeight, width: bounds.width, height: restHeight)
+            let br = min(10, restHeight / 2)
+            let p = NSBezierPath()
+            p.move(to: NSPoint(x: r.minX, y: r.maxY))
+            p.line(to: NSPoint(x: r.minX, y: r.minY + br))
+            p.curve(to: NSPoint(x: r.minX + br, y: r.minY), controlPoint1: NSPoint(x: r.minX, y: r.minY), controlPoint2: NSPoint(x: r.minX, y: r.minY))
+            p.line(to: NSPoint(x: r.maxX - br, y: r.minY))
+            p.curve(to: NSPoint(x: r.maxX, y: r.minY + br), controlPoint1: NSPoint(x: r.maxX, y: r.minY), controlPoint2: NSPoint(x: r.maxX, y: r.minY))
+            p.line(to: NSPoint(x: r.maxX, y: r.maxY))
+            p.close()
+            NSColor.black.setFill()
+            p.fill()
+        }
         if outline {
             NSColor.systemRed.setStroke()
             let p = NSBezierPath(rect: bounds.insetBy(dx: 1, dy: 1))

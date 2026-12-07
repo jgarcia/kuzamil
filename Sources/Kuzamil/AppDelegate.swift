@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             RexPlugin(runner: ProcessRexRunner(), bringRexToFront: bringRexToFront),
             KuzamilPlugin(app: SystemKuzamilApp(settings: settings)),
         ])
-        let launcher = Launcher(registry: registry)
+        let launcher = Launcher(registry: registry, history: PickHistory(file: PickHistory.defaultFile))
         self.launcher = launcher
         controller = LauncherWindowController(launcher: launcher)
         // Carbon hot keys under the hood: no Accessibility or Input Monitoring permission needed.

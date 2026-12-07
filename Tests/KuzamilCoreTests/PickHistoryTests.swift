@@ -135,4 +135,55 @@ struct PickHistoryTests {
 
         #expect(try await titlesInFiles(for: "rep") == ["report-b.pdf", "report-a.pdf"])
     }
+
+    /// A history file in a fresh temporary directory (which doesn't exist yet).
+    func temporaryFile() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("kuzamil-tests-\(UUID().uuidString)")
+            .appendingPathComponent("history.json")
+    }
+
+    @Test func historySurvivesReloadingTheStore() async throws {
+        let file = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let before = Launcher(registry: PluginRegistry([notes]), history: makeHistory(file: file))
+        try await pick("Notebook", for: "n", in: before)
+        try await pick("Notepad", for: "notepad", in: before)
+
+        let after = Launcher(registry: PluginRegistry([notes]), history: makeHistory(file: file))
+
+        // Notebook by last pick for "n", then Notepad by frecency.
+        #expect(try await titles(for: "note", in: after) == ["Notebook", "Notepad", "Notes", "Banknote"])
+    }
+
+    @Test func picksThatHaveFadedBelowTheFloorArePrunedAtLaunch() async throws {
+        let file = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let before = Launcher(registry: PluginRegistry([notes]), history: makeHistory(file: file))
+        try await pick("Notebook", for: "n", in: before)
+        try await pick("Notepad", for: "notepad", in: before)
+        let sizeBefore = try Data(contentsOf: file).count
+
+        clock.advance(days: 365)
+        let after = Launcher(registry: PluginRegistry([notes]), history: makeHistory(file: file))
+
+        // The last pick for "n" went with Notebook's entry.
+        #expect(try await titles(for: "note", in: after) == ["Notes", "Notepad", "Notebook", "Banknote"])
+        #expect(try Data(contentsOf: file).count < sizeBefore)
+    }
+
+    @Test func clearingForgetsEveryPickAndStaysCleared() async throws {
+        let file = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let history = makeHistory(file: file)
+        let launcher = Launcher(registry: PluginRegistry([notes]), history: history)
+        try await pick("Notebook", for: "n", in: launcher)
+        try await pick("Notepad", for: "notepad", in: launcher)
+
+        history.clear()
+
+        #expect(try await titles(for: "note", in: launcher) == ["Notes", "Notepad", "Notebook", "Banknote"])
+        let reloaded = Launcher(registry: PluginRegistry([notes]), history: makeHistory(file: file))
+        #expect(try await titles(for: "note", in: reloaded) == ["Notes", "Notepad", "Notebook", "Banknote"])
+    }
 }

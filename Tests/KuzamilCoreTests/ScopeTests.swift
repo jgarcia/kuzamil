@@ -199,6 +199,31 @@ struct ScopeTests {
         #expect(launcher.selectedResult?.result.id == "b")
     }
 
+    @Test func picksDoNotReorderAPreOrderedBatch() async throws {
+        let (launcher, scoped, _) = launcher()
+        scoped.outcome = .stayOpen
+        scoped.respond { _, c in
+            c.yield(ResultBatch([result("b", "rep b"), result("a", "rep a")], isPreOrdered: true))
+            c.finish()
+        }
+        try await enterFiles(launcher)
+
+        // Picked for this very query, "a" would rank first if history applied.
+        for _ in 0..<3 {
+            launcher.setQuery("")
+            launcher.setQuery("rep")
+            try await select("a", in: launcher)
+            launcher.handle(.enter())
+            try await eventually { scoped.performed.last?.resultID == "a" }
+        }
+        launcher.setQuery("")
+        launcher.setQuery("rep")
+        try await eventually { launcher.results.count == 2 }
+
+        #expect(launcher.results.map(\.result.id) == ["b", "a"])
+        #expect(launcher.selectedResult?.result.id == "b")
+    }
+
     @Test func aPreOrderedBatchIsRejectedAtTheRoot() async throws {
         let root = FakePlugin(id: "root")
         root.respond { _, c in

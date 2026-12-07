@@ -24,7 +24,7 @@ The newer MacBook camera cutout design; not yet supported, so such screens use t
 _Avoid_: Nylon, Dynamic Island
 
 **Plugin**:
-An add-on that contributes commands or results to the **Launcher**; one that talks to another application (such as Rex) is still just a **Plugin**.
+An add-on that contributes commands or results to the **Launcher**; one that talks to another application (such as Rex) is still just a **Plugin**. Any Plugin can be turned off except the built-in **Kuzamil** Plugin, which carries the app's own **Commands** (settings, quit).
 _Avoid_: Connector, extension, integration
 
 **Root**:

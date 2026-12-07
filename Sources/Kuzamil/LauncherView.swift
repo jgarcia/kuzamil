@@ -2,13 +2,15 @@ import AppKit
 import KuzamilCore
 import SwiftUI
 
-/// Renders the Launcher engine: a search field and the Results under it.
+/// Renders the Launcher engine: a search field and the Results under it. Drawn inside the
+/// Reveal's black shape, below its band.
 struct LauncherView: View {
-    static let width: CGFloat = 560
+    static let width: CGFloat = Origin.openWidth
     static let fieldHeight: CGFloat = 52
     static let rowHeight: CGFloat = 52
     static let maxVisibleRows = 7
 
+    /// The content's height below the band; the Reveal adds the band above it.
     static func height(rows: Int) -> CGFloat {
         fieldHeight + CGFloat(min(rows, maxVisibleRows)) * rowHeight + (rows > 0 ? 8 : 0)
     }
@@ -49,7 +51,6 @@ struct LauncherView: View {
         }
         .frame(width: Self.width, alignment: .top)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.black, in: UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10))
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .onChange(of: focus.token, initial: true) { fieldFocused = true }

@@ -1,4 +1,4 @@
-// PROTOTYPE — throwaway. All state lives in memory.
+// PROTOTYPE — throwaway. All state lives in memory. Reveal variant C is fixed; the HUD now switches result-list variants.
 import AppKit
 import SwiftUI
 
@@ -14,6 +14,23 @@ enum Variant: Int, CaseIterable {
         }
     }
 }
+
+/// Three structurally different result lists (kuzamil #11).
+enum ListVariant: Int, CaseIterable {
+    case a, b, c
+    var key: String { ["A", "B", "C"][rawValue] }
+    var name: String {
+        switch self {
+        case .a: "Compact rows · action bar footer · Scope chips in the field"
+        case .b: "Two-line rows · held modifier swaps the row's Action · Scope header line"
+        case .c: "Dense rows · ⌘K action panel · Scope pill in the field"
+        }
+    }
+    var defaultRowHeight: CGFloat { [40, 52, 32][rawValue] }
+}
+
+enum Stickiness: String, CaseIterable { case keepIfMoved = "Stay if I moved", keepAlways = "Always stay", top = "Jump to top" }
+enum EscMode: String, CaseIterable { case layered = "Clear → back → dismiss", back = "Back → dismiss", dismiss = "Always dismiss (⌫ backs out)" }
 
 enum NotchMode: String, CaseIterable { case click = "Click", hover = "Hover", off = "Off" }
 
@@ -40,15 +57,15 @@ final class AppState: ObservableObject {
     @Published var variant: Variant = .contentDriven
     @Published var hotKeyIndex = 0
     @Published var hotKeyStatus = ""
-    @Published var notchMode: NotchMode = .click
-    @Published var windowMode: WindowMode = .fixedLarge
+    @Published var notchMode: NotchMode = .off // clicking the Notch was dropped (#8)
+    @Published var windowMode: WindowMode = .snap // #5: clear pixels block clicks
     @Published var slowMo = false
     @Published var hideFromRecording = false
     @Published var showHotZone = false
     @Published var dismissOnResignKey = true
 
     // Non-notched Origin (HUD)
-    @Published var originStyle: OriginStyle = .pill
+    @Published var originStyle: OriginStyle = .nothing // decided in #8
     @Published var restWidth: CGFloat = 200
     @Published var restHeight: CGFloat = 30
     @Published var clickZone: ClickZone = .menuBar
@@ -75,27 +92,46 @@ final class AppState: ObservableObject {
 
     var k: Double { slowMo ? 4 : 1 }
 
-    static let apps = ["Safari", "Slack", "Spotify", "System Settings", "Rex", "Xcode", "Notes", "Calendar",
-                       "Finder", "Mail", "Music", "Messages", "Preview", "Photos", "Terminal", "Activity Monitor"]
+    // Result list and keyboard model (kuzamil #11)
+    @Published var listVariant: ListVariant = .b // chosen in #11
+    @Published var rowHeight: CGFloat = ListVariant.b.defaultRowHeight
+    @Published var maxVisible: Double = 7
+    @Published var cap: Double = 30
+    @Published var stickiness: Stickiness = .keepIfMoved
+    @Published var lateDelay: Double = 350 // ms before the slow providers' batches (Rex, Spotlight) arrive
+    @Published var escMode: EscMode = .layered
+    @Published var wrap = true
+    @Published var numberKeys = true
+    @Published var rexRemoteOff = false
 
-    var results: [String] {
-        let q = query.lowercased()
-        if q.isEmpty { return variant == .contentDriven ? [] : Array(Self.apps.prefix(5)) }
-        let hits = Self.apps.filter { fuzzy(q, $0.lowercased()) }
-        return Array(hits.prefix(variant == .contentDriven ? 6 : 5))
-    }
+    @Published var list: [LResult] = []
+    @Published var selID: String?
+    @Published var userMoved = false
+    @Published var heldMod: Mod = .none
+    @Published var stack: [ScopeFrame] = []
+    @Published var actionPanel = false
+    @Published var panelSel = 0
+
+    var selected: LResult? { list.first { $0.id == selID } }
+    var scope: ScopeKind? { stack.last?.kind }
+    var placeholder: String { scope?.placeholder ?? "Search apps, Rex, commands…" }
 
     let barHeight: CGFloat = 52
-    let rowHeight: CGFloat = 40
+    let panelRowHeight: CGFloat = 30
+    let panelHeaderHeight: CGFloat = 28
 
     var expandedWidth: CGFloat { variant == .contentDriven ? 560 : 640 }
 
+    var scopeHeaderHeight: CGFloat { listVariant == .b && !stack.isEmpty ? 26 : 0 }
+    var footerHeight: CGFloat { listVariant == .a && selected != nil ? 30 : 0 }
+    var listAreaHeight: CGFloat {
+        if actionPanel, let r = selected { return panelHeaderHeight + CGFloat(r.actions.count) * panelRowHeight }
+        return CGFloat(min(list.count, Int(maxVisible))) * rowHeight
+    }
+
     var expandedHeight: CGFloat {
-        switch variant {
-        case .springGrow, .sidewaysThenDown: topInset + barHeight + 5 * rowHeight + 12
-        case .contentDriven:
-            topInset + barHeight + CGFloat(results.count) * rowHeight + (results.isEmpty ? 0 : 12)
-        }
+        let below = scopeHeaderHeight + listAreaHeight + footerHeight
+        return topInset + barHeight + below + (listAreaHeight > 0 ? 8 : 0)
     }
 
     func collapse() {
@@ -115,11 +151,3 @@ final class AppState: ObservableObject {
     }
 }
 
-private func fuzzy(_ needle: String, _ hay: String) -> Bool {
-    var idx = hay.startIndex
-    for c in needle {
-        guard let r = hay[idx...].firstIndex(of: c) else { return false }
-        idx = hay.index(after: r)
-    }
-    return true
-}

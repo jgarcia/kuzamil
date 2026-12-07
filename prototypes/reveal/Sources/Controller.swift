@@ -1,4 +1,4 @@
-// PROTOTYPE — throwaway. Summon / dismiss, the three Reveal timings, and diagnostics.
+// PROTOTYPE — throwaway. Summon / dismiss, the Reveal timings, and diagnostics. Keyboard model in ListController.swift.
 import AppKit
 import Carbon
 import Combine
@@ -26,36 +26,40 @@ final class Controller {
     var spaceChanges = 0
     var lastShowSource = ""
 
-    let bigSize = NSSize(width: 760, height: 520)
+    // Result list (kuzamil #11)
+    var lastHandled = ""            // "<scope path>|<query>" last refreshed for a new query
+    var queryGen = 0                // invalidates late batches for an older query
+    var arrived = Set<String>()     // "<scope path>|<query>#<provider>"
+    var lastPick: [String: String] = [:] // "<scope path>|<query>" → Result id (most recent pick only)
+    var picks: [String: Double] = [:]    // in-memory frecency bump per Result id
+    var pendingRestore: String?
+
+    let bigSize = NSSize(width: 760, height: LauncherView.layoutHeight)
 
     init() {
         panel.contentView = FirstMouseHostingView(rootView: LauncherView(
             s: s,
-            onSubmit: { [unowned self] in s.log("submit “\(s.query)” → \(s.results.first ?? "nothing")"); dismiss("return") },
-            onEscape: { [unowned self] in dismiss("escape (onExitCommand)") },
-            onQueryChange: { [unowned self] in queryChanged() }
+            onQueryChange: { [unowned self] in onQuery() },
+            onClickRow: { [unowned self] r in
+                guard !r.info else { return }
+                s.selID = r.id
+                perform(r, s.heldMod)
+            }
         ))
         panel.onCancel = { [unowned self] in dismiss("escape (cancelOperation)") }
 
         let hv = FirstMouseHostingView(rootView: HUDView(
             s: s,
-            cycleVariant: { [unowned self] d in
-                if s.isOpen { dismiss("variant change") }
-                s.variant = Variant(rawValue: (s.variant.rawValue + d + 3) % 3)!
+            cycleList: { [unowned self] d in
+                let n = ListVariant.allCases.count
+                s.listVariant = ListVariant(rawValue: (s.listVariant.rawValue + d + n) % n)!
+                s.rowHeight = s.listVariant.defaultRowHeight
+                s.actionPanel = false
+                refresh(.settings)
             },
             cycleHotKey: { [unowned self] d in
                 s.hotKeyIndex = (s.hotKeyIndex + d + hotKeyChoices.count) % hotKeyChoices.count
                 registerHotKey()
-            },
-            cycleOrigin: { [unowned self] d in
-                if s.isOpen { dismiss("origin change") }
-                let n = OriginStyle.allCases.count
-                s.originStyle = OriginStyle(rawValue: (s.originStyle.rawValue + d + n) % n)!
-                switch s.originStyle { // presets; the sliders adjust from here
-                case .pill: s.restHeight = max(menuBarHeight(Geometry.screenUnderMouse()), 24)
-                case .lip: s.restHeight = 4
-                case .nothing, .belowMenuBar: break
-                }
             },
             summon: { [unowned self] in show(source: "HUD timer") }
         ))
@@ -97,6 +101,12 @@ final class Controller {
         s.$showHotZone.sink { [unowned self] v in hotZones.forEach { $0.1.outline = v } }.store(in: &bag)
         s.$hideFromRecording.sink { [unowned self] v in panel.sharingType = v ? .none : .readOnly }.store(in: &bag)
 
+        for p in [s.$maxVisible.map { _ in () }.eraseToAnyPublisher(), s.$cap.map { _ in () }.eraseToAnyPublisher(),
+                  s.$rowHeight.map { _ in () }.eraseToAnyPublisher(), s.$rexRemoteOff.map { _ in () }.eraseToAnyPublisher()] {
+            p.dropFirst().sink { [unowned self] in DispatchQueue.main.async { self.refresh(.settings) } }.store(in: &bag)
+        }
+        installKeyMonitor()
+
         Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [unowned self] _ in refreshState() }
         s.restHeight = max(menuBarHeight(Geometry.screenUnderMouse()), 24)
         s.log("ready. Summon with \(hotKeyChoices[s.hotKeyIndex].label) or by clicking the Origin.")
@@ -119,6 +129,7 @@ final class Controller {
             var zone = o.rect
             let p = PassivePanel(level: launcherLevel)
             let v = HotZoneView()
+            if o.hasNotch && s.notchMode == .off { continue } // hotkey only (#8)
             if !o.hasNotch {
                 // Synthetic rest shape (pill / lip) plus a click zone that may be taller than it. Always at the screen's top edge.
                 let restH = o.rect.height
@@ -161,6 +172,13 @@ final class Controller {
         s.notchHeight = o.rect.height
         s.topInset = o.topInset
         s.query = ""
+        s.stack = []
+        s.list = []
+        s.selID = nil
+        s.actionPanel = false
+        s.heldMod = .none
+        lastHandled = ""
+        arrived.removeAll()
         withTransaction(Transaction(animation: nil)) { s.collapse() }
 
         panel.setFrame(bigFrame(o), display: true)
@@ -210,14 +228,6 @@ final class Controller {
             self.animating = false
             self.snapIfNeeded()
         }
-    }
-
-    func queryChanged() {
-        guard s.isOpen, s.variant == .contentDriven else { return }
-        if s.windowMode == .snap { panel.setFrame(bigFrame(currentOrigin()), display: true) }
-        withAnimation(.spring(response: 0.3 * s.k, dampingFraction: 0.85)) { s.height = s.expandedHeight }
-        let g = gen
-        after(0.35 * s.k, g) { self.snapIfNeeded() }
     }
 
     // MARK: Dismiss
@@ -299,9 +309,11 @@ final class Controller {
             "launcher: open=\(s.isOpen) visible=\(panel.isVisible) key=\(panel.isKeyWindow) onActiveSpace=\(panel.isOnActiveSpace) firstResponder=\(fr)",
             "window: \(fmt(panel.frame)) (\(s.windowMode.rawValue))  sharingType=\(panel.sharingType == .none ? "none" : "readOnly")",
             "NSApp.isActive=\(NSApp.isActive)  frontmost=\(frontName())  previous=\(previousApp?.localizedName ?? "-")",
-            "Secure Input on=\(IsSecureEventInputEnabled())  space changes=\(spaceChanges)  last summon: \(lastShowSource)",
             "mouse screen: \(mouseScreen.localizedName)  notch=\(o.hasNotch) rest \(fmt(o.rect))  menu bar=\(Int(o.menuBar)) pt  top inset=\(Int(o.topInset)) pt",
-            "hot zones: " + (hotZones.isEmpty ? "none" : hotZones.map { fmt($0.0.frame) }.joined(separator: " ")),
+            "scope stack: " + (s.stack.isEmpty ? "Root" : "Root › " + s.stack.map(\.kind.title).joined(separator: " › ")) + "   query: “\(s.query)”",
+            "results: \(s.list.count) (cap \(Int(s.cap)), visible \(Int(s.maxVisible)))  selected: \(s.selected?.title ?? "-") (moved by me=\(s.userMoved))",
+            "held modifier: \(s.heldMod == .none ? "none" : s.heldMod.rawValue)  action panel=\(s.actionPanel)  launcher height \(Int(s.expandedHeight)) pt",
+            "batches arrived: " + arrived.filter { $0.hasPrefix(currentKey + "#") }.map { String($0.split(separator: "#").last ?? "") }.sorted().joined(separator: ", "),
         ]
     }
 
@@ -315,7 +327,7 @@ final class Controller {
         hud.setFrame(NSRect(x: vf.midX - size.width / 2, y: vf.minY + 16, width: size.width, height: size.height), display: true)
     }
 
-    private func after(_ t: Double, _ g: Int, _ f: @escaping () -> Void) {
+    func after(_ t: Double, _ g: Int, _ f: @escaping () -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + t) { [unowned self] in
             guard g == gen else { return }
             f()

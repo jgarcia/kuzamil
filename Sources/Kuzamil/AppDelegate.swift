@@ -10,17 +10,21 @@ extension KeyboardShortcuts.Name {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controller: LauncherWindowController?
     private var launcher: Launcher?
-    private let settings = SettingsWindowController()
+    private var settings: SettingsWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installHiddenMenu(openSettings: (self, #selector(openSettings)))
+        LaunchAtLogin.turnOnByDefaultOnFirstLaunch()
+        let pluginSettings = PluginSettings()
+        let history = PickHistory(file: PickHistory.defaultFile)
         let registry = PluginRegistry([
             AppsPlugin(catalog: SystemAppCatalog()),
             FilesPlugin(spotlight: SystemSpotlightQuery(), workspace: SystemFileWorkspace(), homeFolder: NSHomeDirectory()),
             RexPlugin(runner: ProcessRexRunner(), bringRexToFront: bringRexToFront),
-            KuzamilPlugin(app: SystemKuzamilApp(settings: settings)),
-        ])
-        let launcher = Launcher(registry: registry, history: PickHistory(file: PickHistory.defaultFile))
+            KuzamilPlugin(app: SystemKuzamilApp { [weak self] in self?.settings?.show() }),
+        ], settings: pluginSettings)
+        settings = SettingsWindowController(registry: registry, pluginSettings: pluginSettings, history: history)
+        let launcher = Launcher(registry: registry, history: history)
         self.launcher = launcher
         controller = LauncherWindowController(launcher: launcher)
         // Carbon hot keys under the hood: no Accessibility or Input Monitoring permission needed.
@@ -39,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ⌘, while the Launcher is open (and reopening the app): dismiss the Launcher, show settings.
     @objc func openSettings() {
         launcher?.dismiss()
-        settings.show()
+        settings?.show()
     }
 }
 

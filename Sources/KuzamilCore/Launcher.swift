@@ -30,6 +30,11 @@ public final class Launcher {
         results.first { $0.id == selection }
     }
 
+    /// The display name of the Plugin that contributed `result`, shown faintly on its row.
+    public func pluginName(of result: LauncherResult) -> String? {
+        plugins.first { $0.id == result.pluginID }?.displayName
+    }
+
     /// The keys the Launcher handles.
     public enum Key: Hashable, Sendable {
         case up
@@ -121,9 +126,21 @@ public final class Launcher {
         }
     }
 
+    /// A click on a row: selects it and runs its primary Action. Informational rows ignore clicks.
+    public func click(_ id: LauncherResult.ID) {
+        guard isOpen, let clicked = results.first(where: { $0.id == id }), !clicked.result.isInformational else { return }
+        selection = id
+        selectionMoved = true
+        run(clicked, nil)
+    }
+
     private func runSelected(_ modifier: Modifier?) {
-        guard let selected = selectedResult,
-              let action = selected.result.action(for: modifier),
+        guard let selected = selectedResult else { return }
+        run(selected, modifier)
+    }
+
+    private func run(_ selected: LauncherResult, _ modifier: Modifier?) {
+        guard let action = selected.result.action(for: modifier),
               let plugin = plugins.first(where: { $0.id == selected.pluginID })
         else { return }
         let summon = summonCount

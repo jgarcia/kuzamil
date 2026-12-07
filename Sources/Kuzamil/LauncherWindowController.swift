@@ -205,22 +205,17 @@ final class LauncherWindowController {
     // MARK: Keys
 
     private static func key(for event: NSEvent) -> Launcher.Key? {
-        switch event.keyCode {
-        case 126: return .up
-        case 125: return .down
-        case 53: return .escape
-        case 36, 76: return .enter(modifier(event.modifierFlags))
-        default: return nil
-        }
+        Launcher.Key(keyCode: event.keyCode, modifiers: modifiers(event.modifierFlags))
     }
 
-    private static func modifier(_ flags: NSEvent.ModifierFlags) -> Modifier? {
+    static func modifiers(_ flags: NSEvent.ModifierFlags) -> Set<Modifier> {
         let flags = flags.intersection(.deviceIndependentFlagsMask)
-        if flags.contains(.command) { return .command }
-        if flags.contains(.option) { return .option }
-        if flags.contains(.control) { return .control }
-        if flags.contains(.shift) { return .shift }
-        return nil
+        var modifiers: Set<Modifier> = []
+        if flags.contains(.command) { modifiers.insert(.command) }
+        if flags.contains(.option) { modifiers.insert(.option) }
+        if flags.contains(.control) { modifiers.insert(.control) }
+        if flags.contains(.shift) { modifiers.insert(.shift) }
+        return modifiers
     }
 }
 

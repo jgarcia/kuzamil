@@ -98,6 +98,24 @@ func informational(_ id: String, _ title: String) -> Result {
     Result(id: id, title: title, actions: .informational)
 }
 
+/// A summoned Launcher inside the Scope of a Plugin that answers every query there with `results`,
+/// showing them for the query "a". In a Scope, informational Results show (first) whatever the query.
+@MainActor
+func launcherInScope(_ results: [Result], outcome: Outcome = .stayOpen) async throws -> (Launcher, FakePlugin) {
+    let scope = Command(id: "scope", name: "Scope", kind: .entersScope)
+    let plugin = FakePlugin(id: "scoped", answersAtRoot: false, results: results, commands: [scope])
+    plugin.outcome = outcome
+    let launcher = Launcher(registry: PluginRegistry([plugin]))
+    launcher.summon()
+    launcher.setQuery("scope")
+    try await eventually("Scope Command shown") { launcher.selectedResult?.command == scope }
+    launcher.handle(.tab)
+    try await eventually("Scope entered") { !launcher.breadcrumb.isEmpty }
+    launcher.setQuery("a")
+    try await eventually("Results shown") { !launcher.results.isEmpty }
+    return (launcher, plugin)
+}
+
 struct TimedOut: Error, CustomStringConvertible {
     let description: String
 }

@@ -31,11 +31,11 @@ struct RankingTests {
 
     @Test func anExtraFieldHitRanksOneTierBelowTheSameHitOnTheTitle() async throws {
         let shown = try await titles(for: "sandbox", from: [
-            Result(id: "extra-prefix", title: "zsh", extraMatchFields: ["other", "sandbox session"], actions: .informational),
+            Result(id: "extra-prefix", title: "zsh", extraMatchFields: ["other", "sandbox session"], actions: .available(primary: Action(id: "open", label: "Open"))),
             result("title-word-start", "my sandbox notes"),
-            Result(id: "extra-exact", title: "fish", extraMatchFields: ["sandbox"], actions: .informational),
+            Result(id: "extra-exact", title: "fish", extraMatchFields: ["sandbox"], actions: .available(primary: Action(id: "open", label: "Open"))),
             result("title-prefix", "sandboxes"),
-            Result(id: "extra-substring", title: "bash", extraMatchFields: ["mysandbox"], actions: .informational),
+            Result(id: "extra-substring", title: "bash", extraMatchFields: ["mysandbox"], actions: .available(primary: Action(id: "open", label: "Open"))),
             result("title-substring", "notsandboxed"),
         ])
 

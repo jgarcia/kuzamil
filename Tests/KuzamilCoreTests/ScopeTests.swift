@@ -180,4 +180,39 @@ struct ScopeTests {
         #expect(launcher.breadcrumb.isEmpty)
         #expect(launcher.placeholder == "Search")
     }
+
+    // MARK: Pre-ordered batches
+
+    @Test func aPreOrderedBatchKeepsThePluginsOrderInsideAScopeEvenWhenTheQueryWouldRankItOtherwise() async throws {
+        let (launcher, scoped, _) = launcher()
+        scoped.respond { _, c in
+            // Ranked, "rep" would put the exact match first and leave out the non-match.
+            c.yield(ResultBatch([result("b", "q3-report.pdf"), result("x", "other"), result("a", "rep")], isPreOrdered: true))
+            c.finish()
+        }
+        try await enterFiles(launcher)
+
+        launcher.setQuery("rep")
+        try await eventually { !launcher.results.isEmpty }
+
+        #expect(launcher.results.map(\.result.id) == ["b", "x", "a"])
+        #expect(launcher.selectedResult?.result.id == "b")
+    }
+
+    @Test func aPreOrderedBatchIsRejectedAtTheRoot() async throws {
+        let root = FakePlugin(id: "root")
+        root.respond { _, c in
+            c.yield(ResultBatch([result("fig", "Figma")], isPreOrdered: true))
+            c.finish()
+        }
+        let other = FakePlugin(id: "other", results: [result("fil", "Filmora")])
+        let launcher = Launcher(registry: PluginRegistry([root, other]))
+        launcher.summon()
+
+        launcher.setQuery("f")
+        try await eventually { !launcher.results.isEmpty }
+        try await settle()
+
+        #expect(launcher.results.map(\.result.id) == ["fil"])
+    }
 }

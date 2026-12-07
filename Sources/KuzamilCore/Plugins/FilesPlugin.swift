@@ -80,9 +80,16 @@ public final class FilesPlugin: Plugin {
         let (spotlight, home) = (spotlight, homeFolder)
         return AsyncStream { continuation in
             let task = Task {
-                let batch = text.isEmpty
-                    ? await Self.recentlyUsed(spotlight, home: home)
-                    : await Self.search(text, spotlight, home: home)
+                let status = await spotlight.status(of: home)
+                var batch: ResultBatch
+                if status == .off {
+                    batch = ResultBatch([Self.spotlightOff])
+                } else {
+                    batch = text.isEmpty
+                        ? await Self.recentlyUsed(spotlight, home: home)
+                        : await Self.search(text, spotlight, home: home)
+                    if status == .indexing { batch.results.insert(Self.indexing, at: 0) }
+                }
                 guard !Task.isCancelled else { return continuation.finish() }
                 continuation.yield(batch)
                 continuation.finish()
@@ -103,8 +110,32 @@ public final class FilesPlugin: Plugin {
     private static func search(_ text: String, _ spotlight: any SpotlightQuery, home: String) async -> ResultBatch {
         let items = await spotlight.items(namesContaining: text, in: home)
             .filter { matches($0.name, text) && isSearchable($0.path, home: home) }
-        return ResultBatch(items.map { result(for: $0, home: home) })
+        return ResultBatch(items.isEmpty ? [noMatch] : items.map { result(for: $0, home: home) })
     }
+
+    private static let noMatch = Result(
+        id: "no-match",
+        title: "No files match",
+        subtitle: "Only file and folder names in your home folder are searched",
+        icon: .symbol(name: "magnifyingglass"),
+        actions: .informational
+    )
+
+    private static let spotlightOff = Result(
+        id: "spotlight-off",
+        title: "Spotlight is off",
+        subtitle: "Turn on Spotlight indexing for your startup disk to search files",
+        icon: .symbol(name: "exclamationmark.triangle"),
+        actions: .informational
+    )
+
+    private static let indexing = Result(
+        id: "spotlight-indexing",
+        title: "Spotlight is still indexing your home folder",
+        subtitle: "Some files may be missing until it's done",
+        icon: .symbol(name: "hourglass"),
+        actions: .informational
+    )
 
     public func perform(_ result: Result, action: Action) async -> Outcome {
         let path = result.id

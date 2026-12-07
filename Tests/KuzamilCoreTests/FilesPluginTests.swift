@@ -165,6 +165,49 @@ struct FilesPluginTests {
         #expect(outcome == .dismiss)
     }
 
+    @Test func aQueryWithNoMatchesSaysNoFilesMatch() async throws {
+        let (plugin, _) = plugin([item("/Users/me/notes.txt"), item("/Users/me/Library/report.db")])
+
+        let results = await scopeResults(plugin, "report")
+
+        #expect(results.map(\.title) == ["No files match"])
+        #expect(results.allSatisfy { $0.isInformational })
+    }
+
+    @Test func whenSpotlightIsOffItSaysSoInsteadOfSearching() async throws {
+        let (plugin, spotlight) = plugin([item("/Users/me/report.txt")], recent: [item("/Users/me/notes.txt")], status: .off)
+
+        let searched = await scopeResults(plugin, "rep")
+        let recent = await scopeResults(plugin, "")
+
+        for results in [searched, recent] {
+            #expect(results.map(\.title) == ["Spotlight is off"])
+            #expect(results.allSatisfy { $0.isInformational })
+        }
+        #expect(spotlight.searches.isEmpty && spotlight.recentFolders.isEmpty)
+    }
+
+    @Test func whileSpotlightIsIndexingItSaysSoAlongsideWhatItFound() async throws {
+        let (plugin, _) = plugin([item("/Users/me/report.txt")], recent: [item("/Users/me/notes.txt")], status: .indexing)
+
+        let searched = await scopeResults(plugin, "rep")
+        let missed = await scopeResults(plugin, "zzz")
+        let recent = await scopeResults(plugin, "")
+
+        #expect(searched.map(\.title) == ["Spotlight is still indexing your home folder", "report.txt"])
+        #expect(searched.first?.isInformational == true)
+        #expect(missed.map(\.title) == ["Spotlight is still indexing your home folder", "No files match"])
+        #expect(recent.map(\.title) == ["Spotlight is still indexing your home folder", "notes.txt"])
+    }
+
+    @Test func anEmptyRecentListIsNotANoMatch() async throws {
+        let (plugin, _) = plugin([])
+
+        let results = await scopeResults(plugin, "")
+
+        #expect(results.isEmpty)
+    }
+
     @Test func commandReturnRevealsTheFileInFinderAndDismisses() async throws {
         let (plugin, _) = plugin([item("/Users/me/Documents/report.txt")])
         let report = try #require(await scopeResults(plugin, "rep").first)
@@ -189,6 +232,29 @@ struct FilesPluginTests {
         #expect(workspace.copied == ["/Users/me/Documents/report.txt"])
         #expect(workspace.opened.isEmpty && workspace.revealed.isEmpty)
         #expect(outcome == .dismiss)
+    }
+
+    @Test @MainActor func enteringTheFilesScopeShowsRecentFilesInOrderAndNoMatchIsNeverSelected() async throws {
+        let (plugin, _) = plugin([item("/Users/me/zzz.txt")], recent: [
+            item("/Users/me/b.txt", lastUsed: Date(timeIntervalSince1970: 1)),
+            item("/Users/me/a.txt", lastUsed: Date(timeIntervalSince1970: 2)),
+        ])
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+        launcher.summon()
+        launcher.setQuery("files")
+        try await eventually { launcher.selectedResult?.command != nil }
+        launcher.handle(.enter())
+
+        try await eventually { launcher.results.count == 2 }
+        #expect(launcher.results.map(\.result.title) == ["a.txt", "b.txt"])
+
+        launcher.setQuery("nothing")
+        try await eventually { launcher.results.map(\.result.title) == ["No files match"] }
+        launcher.handle(.down)
+        launcher.handle(.enter())
+        try await settle()
+        #expect(launcher.selection == nil)
+        #expect(launcher.isOpen && workspace.opened.isEmpty)
     }
 
     @Test @MainActor func filesAreFoundAndOpenedInsideTheFilesScope() async throws {

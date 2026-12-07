@@ -1,7 +1,6 @@
 import AppKit
 import KeyboardShortcuts
 import KuzamilCore
-import ServiceManagement
 import SwiftUI
 
 /// The one settings window: a General section and a Plugins section, no tabs. Changes are written
@@ -86,14 +85,17 @@ private struct SettingsView: View {
     }
 }
 
+/// A Plugin's on/off switch, read from and written through PluginSettings, so the registry sees the
+/// change on the next summon.
 private struct PluginToggle: View {
     let plugin: SwitchablePlugin
-    @AppStorage private var isOn: Bool
+    let settings: PluginSettings
+    @State private var isOn: Bool
 
     init(plugin: SwitchablePlugin, settings: PluginSettings) {
         self.plugin = plugin
-        // The same key PluginSettings reads, so the registry sees the change on the next summon.
-        _isOn = AppStorage(wrappedValue: true, PluginSettings.key(plugin.id))
+        self.settings = settings
+        _isOn = State(initialValue: settings.isTurnedOn(plugin.id))
     }
 
     var body: some View {
@@ -101,42 +103,8 @@ private struct PluginToggle: View {
             Text(plugin.name)
             Text(plugin.description)
         }
-    }
-}
-
-/// Launching at login through the main-app login item service.
-@MainActor
-enum LaunchAtLogin {
-    private static let didSetDefaultKey = "launchAtLogin.didSetDefault"
-
-    static var isEnabled: Bool {
-        get { SMAppService.mainApp.status == .enabled }
-        set {
-            do {
-                if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            } catch {
-                // Left as it was; the toggle re-reads the real status.
-            }
+        .onChange(of: isOn) { _, isOn in
+            settings.setTurnedOn(plugin.id, isOn)
         }
-    }
-
-    /// Turns launching at login on the first time the app launches; after that it's the user's choice.
-    static func turnOnByDefaultOnFirstLaunch() {
-        guard !UserDefaults.standard.bool(forKey: didSetDefaultKey) else { return }
-        UserDefaults.standard.set(true, forKey: didSetDefaultKey)
-        isEnabled = true
-    }
-}
-
-/// What the Kuzamil Plugin asks of the running app.
-struct SystemKuzamilApp: KuzamilApp {
-    let showSettings: @MainActor @Sendable () -> Void
-
-    func openSettings() async {
-        await showSettings()
-    }
-
-    func quit() async {
-        await NSApp.terminate(nil)
     }
 }

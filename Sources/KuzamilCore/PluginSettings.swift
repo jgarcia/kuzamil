@@ -18,7 +18,7 @@ public final class PluginSettings: @unchecked Sendable {
     }
 
     /// The UserDefaults key holding whether `pluginID` is on.
-    public static func key(_ pluginID: String) -> String {
+    private static func key(_ pluginID: String) -> String {
         "plugin.\(pluginID).isOn"
     }
 }

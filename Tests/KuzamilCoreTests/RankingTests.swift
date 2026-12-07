@@ -77,4 +77,16 @@ struct RankingTests {
         #expect(shown == ["sfri"])
         #expect(initials == ["vsd"])
     }
+
+    @Test func matchingIgnoresCaseAndAccents() async throws {
+        let shown = try await titles(for: "cafe", from: [
+            result("accented", "Café"),
+            result("upper", "CAFETERIA"),
+            result("tea", "Tea House"),
+        ])
+        let accentedQuery = try await titles(for: "RÉSUMÉ", from: [result("resume", "resume.pdf")])
+
+        #expect(shown == ["Café", "CAFETERIA"])
+        #expect(accentedQuery == ["resume.pdf"])
+    }
 }

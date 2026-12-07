@@ -1,3 +1,5 @@
+import Foundation
+
 /// How well a Result's text matches a query, best first. Scattered (fzf-style) matches don't count.
 enum MatchTier: Int, Comparable {
     case exact
@@ -11,8 +13,8 @@ enum MatchTier: Int, Comparable {
 
     /// The tier at which `query` matches `text`, or nil if it doesn't.
     init?(query: String, text: String) {
-        let text = Array(text.lowercased())
-        let query = Array(query.lowercased())
+        let text = Array(text.folded)
+        let query = Array(query.folded)
         guard !query.isEmpty, query.count <= text.count else { return nil }
         if text == query { self = .exact; return }
         func isWordStart(_ i: Int) -> Bool {
@@ -31,6 +33,11 @@ enum MatchTier: Int, Comparable {
     }
 }
 
+private extension String {
+    /// The string with case and accents removed, for matching ("Café" becomes "cafe").
+    var folded: String { folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+}
+
 /// How well `result` matches `query`, lower is better, or nil if it doesn't. A hit on an extra match
 /// field counts one tier below the same hit on the title.
 private func score(_ result: Result, for query: String) -> Int? {
@@ -47,7 +54,7 @@ func rank(_ results: [LauncherResult], for query: String) -> [LauncherResult] {
             let (x, y) = (a.result.result.title, b.result.result.title)
             if a.score != b.score { return a.score < b.score }
             if x.count != y.count { return x.count < y.count }
-            if x.lowercased() != y.lowercased() { return x.lowercased() < y.lowercased() }
+            if x.folded != y.folded { return x.folded < y.folded }
             return x < y
         }
         .map(\.result)

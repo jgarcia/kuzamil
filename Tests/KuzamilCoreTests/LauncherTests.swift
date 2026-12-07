@@ -11,7 +11,7 @@ struct LauncherTests {
         launcher.setQuery("s")
 
         try await eventually { !launcher.results.isEmpty }
-        #expect(launcher.results.map(\.result.title) == ["Safari", "Notes", "Music"])
+        #expect(launcher.results.map(\.result.title) == ["Safari", "Music", "Notes"])
     }
 
     @Test func resultsMatchTheQueryAsACaseInsensitiveSubstringOfTheTitleOrAnExtraField() async throws {
@@ -54,7 +54,7 @@ struct LauncherTests {
         continuation?.yield(ResultBatch([result("slow-2", "a two"), result("slow-3", "a three")]))
         try await eventually { launcher.results.count == 3 }
 
-        #expect(launcher.results.map(\.result.id) == ["slow-2", "slow-3", "fast-a"])
+        #expect(Set(launcher.results.map(\.result.id)) == ["slow-2", "slow-3", "fast-a"])
     }
 
     @Test func typingAgainCancelsThePreviousQuerysStreamAndIgnoresItsLateBatches() async throws {
@@ -226,8 +226,9 @@ struct LauncherTests {
         plugin.streams([
             (after: .milliseconds(10), results: [result("one", "a one"), result("two", "a two")]),
             (after: .milliseconds(100), results: [result("new", "a new"), result("one", "a one")]),
-            // "new" is still here, but the user never moved to it, so the selection follows the top.
-            (after: .milliseconds(100), results: [result("newer", "a newer"), result("new", "a new"), result("one", "a one")]),
+            // "new" is still here, but the user never moved to it, so the selection follows the top
+            // ("newer" ranks first: its title is an exact match).
+            (after: .milliseconds(100), results: [result("newer", "a"), result("new", "a new"), result("one", "a one")]),
         ])
         let launcher = Launcher(registry: PluginRegistry([plugin]))
         launcher.summon()

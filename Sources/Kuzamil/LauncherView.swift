@@ -95,6 +95,9 @@ private struct ResultRow: View {
                 }
             }
             Spacer(minLength: 8)
+            if let badge = item.result.badge {
+                BadgeLabel(badge: badge)
+            }
             if let actionHint {
                 ActionHintView(hint: actionHint)
             } else if !isSelected, let pluginName {
@@ -146,6 +149,29 @@ extension Text {
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
             .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+/// A small coloured label, such as Claude's state on a Rex tab.
+private struct BadgeLabel: View {
+    let badge: StateBadge
+
+    var body: some View {
+        Text(badge.label)
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .foregroundStyle(color)
+            .background(color.opacity(0.18), in: Capsule())
+    }
+
+    private var color: Color {
+        switch badge.tone {
+        case .working: .orange
+        case .blocked: .yellow
+        case .done: .green
+        case .neutral: .secondary
+        }
     }
 }
 

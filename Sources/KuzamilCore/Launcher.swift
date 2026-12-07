@@ -96,7 +96,7 @@ public final class Launcher {
 
     /// The display name of the Plugin that contributed `result`, shown faintly on its row.
     public func pluginName(of result: LauncherResult) -> String? {
-        plugins.first { $0.id == result.pluginID }?.displayName
+        plugin(result.pluginID)?.displayName
     }
 
     /// The keys the Launcher handles.
@@ -148,22 +148,29 @@ public final class Launcher {
         plugins = registry.turnedOnPlugins()
         summonCount += 1
         isOpen = true
-        query = ""
-        scopes = []
-        savedLevels = []
-        clearResults()
+        backToEmptyRoot()
         runHooks { await $0.summoned() }
     }
 
     public func dismiss() {
         guard isOpen else { return }
         isOpen = false
+        backToEmptyRoot()
+        heldModifier = nil // its release may come while the Launcher is hidden
+        runHooks { await $0.dismissed() }
+    }
+
+    /// The Root with an empty query and nothing shown, as each summon starts.
+    private func backToEmptyRoot() {
         query = ""
         scopes = []
         savedLevels = []
-        heldModifier = nil // its release may come while the Launcher is hidden
         clearResults()
-        runHooks { await $0.dismissed() }
+    }
+
+    /// The turned-on Plugin with id `pluginID`.
+    private func plugin(_ pluginID: String) -> (any Plugin)? {
+        plugins.first { $0.id == pluginID }
     }
 
     /// Calls `hook` on every turned-on Plugin, after any earlier hooks have finished, so a Plugin always
@@ -217,7 +224,7 @@ public final class Launcher {
     /// Enters `target`'s Scope with an empty query, remembering the current level to come back to.
     /// Does nothing if its Plugin isn't on or has no such Command.
     private func enter(_ target: ScopeTarget) {
-        guard let command = plugins.first(where: { $0.id == target.pluginID })?
+        guard let command = plugin(target.pluginID)?
             .commands.first(where: { $0.id == target.commandID })
         else { return }
         savedLevels.append(SavedLevel(query: query, batches: batches, selection: selection))
@@ -303,7 +310,7 @@ public final class Launcher {
     }
 
     private func run(_ selected: LauncherResult, _ modifier: Modifier?) {
-        guard let plugin = plugins.first(where: { $0.id == selected.pluginID }) else { return }
+        guard let plugin = plugin(selected.pluginID) else { return }
         guard let action = selected.result.action(for: modifier) else {
             beeps += 1
             return
@@ -330,8 +337,20 @@ public final class Launcher {
             }
             dismiss()
         case .stayOpen: break
+        case .failed:
+            beeps += 1
+            refresh()
         case let .enterScope(target): enter(target)
         }
+    }
+
+    /// Asks again for the current query's Results, keeping those shown (and the selection, while it's
+    /// there) until the new batches replace them.
+    private func refresh() {
+        queryTasks.forEach { $0.cancel() }
+        queryTasks = []
+        selectionMoved = selection != nil
+        startQuery()
     }
 
     private func moveSelection(by step: Int) {

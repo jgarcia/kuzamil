@@ -73,6 +73,25 @@ struct RexSessionActionTests {
         #expect(outcome == .dismiss)
     }
 
+    @Test @MainActor func pickingATabWithRemoteControlOffBeepsAndSaysHowToTurnItOnAtTheTopOfTheTabsScope() async throws {
+        let rex = FakeRexRunner()
+        rex.answer(["do", "session.select", "session_id=\(F.lagoon)"], with: F.remoteControlOff)
+        let launcher = Launcher(registry: PluginRegistry([makePlugin(rex)]))
+        launcher.summon()
+        launcher.setQuery("twilight")
+        try await eventually("session selected") { launcher.selectedResult?.result.id == F.lagoon }
+        launcher.handle(.enter(.command))
+        try await eventually("tabs shown") { launcher.selectedResult?.result.id == F.shellTab }
+
+        launcher.handle(.enter())
+
+        try await eventually("note shown") { launcher.results.first?.result.isInformational == true }
+        #expect(launcher.beeps == 1)
+        #expect(launcher.isOpen)
+        #expect(launcher.results.first?.result.title == "Rex Remote Control is off")
+        #expect(launcher.selectedResult?.result.id == F.shellTab)
+    }
+
     // MARK: ⌘↩ panes of a tab
 
     static let claudeTabPanes = ScopeTarget(

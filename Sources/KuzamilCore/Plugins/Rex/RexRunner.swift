@@ -3,11 +3,20 @@ import Foundation
 /// What one `rex` call printed and how it exited.
 public struct RexOutput: Hashable, Sendable {
     public var stdout: String
+    /// Where `rex` explains a failure, such as the Rex app refusing an action.
+    public var stderr: String
     public var exitCode: Int32
 
-    public init(stdout: String, exitCode: Int32 = 0) {
+    public init(stdout: String, stderr: String = "", exitCode: Int32 = 0) {
         self.stdout = stdout
+        self.stderr = stderr
         self.exitCode = exitCode
+    }
+
+    /// Whether the Rex app refused a client action because its Remote Control setting is off. It says
+    /// so on stderr: "Rex.app is not accepting actions. Turn on Remote Control in its Settings under General."
+    public var isRemoteControlOff: Bool {
+        exitCode != 0 && stderr.contains("Turn on Remote Control")
     }
 }
 
@@ -39,38 +48,5 @@ public enum RexLocator {
         isExecutableFile: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
     ) -> String? {
         candidates(homeDirectory: homeDirectory).first(where: isExecutableFile)
-    }
-}
-
-/// Runs the real `rex`, found afresh on every call so installing Rex later just works.
-public struct ProcessRexRunner: RexRunner {
-    public init() {}
-
-    public func run(_ arguments: [String]) async throws(RexNotFound) -> RexOutput {
-        guard let path = RexLocator.find() else { throw RexNotFound() }
-        return await withCheckedContinuation { continuation in
-            let process = Process()
-            process.executableURL = URL(filePath: path)
-            process.arguments = arguments
-            let stdout = Pipe()
-            process.standardOutput = stdout
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(returning: RexOutput(stdout: "", exitCode: 127))
-                return
-            }
-            // Read on a background queue so a large output can't fill the pipe and stall the process.
-            DispatchQueue.global().async {
-                let data = stdout.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                continuation.resume(returning: RexOutput(
-                    stdout: String(decoding: data, as: UTF8.self),
-                    exitCode: process.terminationStatus
-                ))
-            }
-        }
     }
 }

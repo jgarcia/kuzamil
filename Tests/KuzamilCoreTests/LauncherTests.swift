@@ -226,8 +226,9 @@ struct LauncherTests {
         plugin.streams([
             (after: .milliseconds(10), results: [result("one", "a one"), result("two", "a two")]),
             (after: .milliseconds(100), results: [result("new", "a new"), result("one", "a one")]),
-            // "new" is still here, but the user never moved to it, so the selection follows the top.
-            (after: .milliseconds(100), results: [result("newer", "a newer"), result("new", "a new"), result("one", "a one")]),
+            // "new" is still here, but the user never moved to it, so the selection follows the top
+            // ("newer" ranks first: its title is an exact match).
+            (after: .milliseconds(100), results: [result("newer", "a"), result("new", "a new"), result("one", "a one")]),
         ])
         let launcher = Launcher(registry: PluginRegistry([plugin]))
         launcher.summon()

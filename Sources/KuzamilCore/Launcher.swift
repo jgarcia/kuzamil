@@ -149,7 +149,11 @@ public final class Launcher {
         else { return }
         let summon = summonCount
         Task { [weak self] in
-            let outcome = await plugin.perform(selected.result, action: action)
+            let outcome: Outcome = switch selected.command {
+            case nil: await plugin.perform(selected.result, action: action)
+            case let command? where command.kind == .runsAtOnce: await plugin.run(command)
+            case let command?: .enterScope(ScopeTarget(pluginID: plugin.id, commandID: command.id))
+            }
             self?.apply(outcome, summon: summon)
         }
     }

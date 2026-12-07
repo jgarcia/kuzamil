@@ -18,4 +18,30 @@ struct CommandTests {
         #expect(launcher.results.map(\.result.title) == ["Rust Docs", "Run in Rex", "Truncate"])
         #expect(launcher.results[1].result.icon == .symbol(name: "gear"))
     }
+
+    @Test func pickingARunAtOnceCommandRunsItAndFollowsThePluginsOutcome() async throws {
+        let plugin = FakePlugin(results: [result("quick", "Quicktime")], commands: [command("quit", "Quit Kuzamil")])
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+
+        launcher.summon()
+        launcher.setQuery("quit")
+        try await eventually { launcher.selectedResult?.command != nil }
+        launcher.handle(.enter())
+        try await eventually { !launcher.isOpen }
+
+        #expect(plugin.ran == ["quit"])
+        #expect(plugin.performed.isEmpty)
+    }
+
+    @Test func aCommandOfAPluginThatOnlyAnswersInsideItsScopesStillMatchesAtTheRoot() async throws {
+        let plugin = FakePlugin(answersAtRoot: false, commands: [command("files", "Files", kind: .entersScope)])
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+
+        launcher.summon()
+        launcher.setQuery("fil")
+        try await eventually { !launcher.results.isEmpty }
+
+        #expect(launcher.results.map(\.result.title) == ["Files"])
+        #expect(plugin.terminatedQueries.isEmpty) // never asked for Root Results
+    }
 }

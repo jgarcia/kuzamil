@@ -311,14 +311,19 @@ public final class Launcher {
             case let command? where command.kind == .runsAtOnce: await plugin.run(command)
             case let command?: .enterScope(ScopeTarget(pluginID: plugin.id, commandID: command.id))
             }
-            self?.apply(outcome, summon: summon)
+            self?.apply(outcome, from: plugin.id, summon: summon)
         }
     }
 
-    private func apply(_ outcome: Outcome, summon: Int) {
+    private func apply(_ outcome: Outcome, from pluginID: String, summon: Int) {
         guard isOpen, summon == summonCount else { return }
         switch outcome {
         case .dismiss: dismiss()
+        case let .dismissRemembering(resultIDs):
+            for resultID in resultIDs {
+                history.record(LauncherResult.ID(pluginID: pluginID, resultID: resultID, isCommand: false), for: "")
+            }
+            dismiss()
         case .stayOpen: break
         case let .enterScope(target): enter(target)
         }
@@ -358,7 +363,7 @@ public final class Launcher {
             let candidates = plugins.flatMap { plugin in
                 let answered = (batches[plugin.id]?.results ?? []).map { LauncherResult(pluginID: plugin.id, result: $0) }
                 informational[plugin.id] = answered.filter(\.result.isInformational)
-                return plugin.commands.map { LauncherResult(pluginID: plugin.id, command: $0) }
+                return plugin.commands.filter(\.appearsAtRoot).map { LauncherResult(pluginID: plugin.id, command: $0) }
                     + answered.filter { !$0.result.isInformational }
             }
             results = Array(KuzamilCore.rank(candidates, for: query, history: history).flatMap { ranked -> [LauncherResult] in

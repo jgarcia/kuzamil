@@ -44,4 +44,26 @@ struct CommandTests {
         #expect(launcher.results.map(\.result.title) == ["Files"])
         #expect(plugin.terminatedQueries.isEmpty) // never asked for Root Results
     }
+
+    @Test func aCommandThatDoesNotAppearAtTheRootIsNotMatchedThereButItsScopeCanStillBeEntered() async throws {
+        let hidden = Command(id: "pick", name: "Pick Session", appearsAtRoot: false, kind: .entersScope)
+        let plugin = FakePlugin(
+            answersAtRoot: false, results: [result("a", "a")],
+            commands: [command("run", "Pick it", kind: .entersScope), hidden]
+        )
+        plugin.outcome = .enterScope(ScopeTarget(pluginID: "fake", commandID: "pick"))
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+
+        launcher.summon()
+        launcher.setQuery("pick")
+        try await eventually { !launcher.results.isEmpty }
+        try await settle()
+        #expect(launcher.results.map(\.result.title) == ["Pick it"])
+
+        launcher.handle(.tab)
+        launcher.setQuery("a")
+        try await eventually { !launcher.results.isEmpty }
+        launcher.handle(.enter())
+        try await eventually { launcher.breadcrumb == ["Pick it", "Pick Session"] }
+    }
 }

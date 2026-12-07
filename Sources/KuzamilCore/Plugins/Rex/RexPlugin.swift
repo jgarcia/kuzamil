@@ -1,19 +1,30 @@
 import Foundation
 
-/// The Plugin that shows Rex sessions and tabs at the Root and jumps to them. Local Rex only.
+/// The Plugin that shows Rex sessions and tabs at the Root and jumps to them, and runs commands and
+/// Claude in Rex through its Run in Rex and Ask Claude Commands. Local Rex only.
 public final class RexPlugin: Plugin {
     public let id = "rex"
     public let displayName = "Rex"
     public let description = "Jump to Rex sessions and tabs"
     public let answersAtRoot = true
 
+    public let commands = [runInRex, askClaude, pickSession]
+
     private let runner: any RexRunner
+    private let homeFolder: String
     private let bringRexToFront: @Sendable () async -> Void
     private let state = State()
 
-    /// - Parameter bringRexToFront: activates the Rex app (an AppKit job, so the app supplies it).
-    public init(runner: any RexRunner, bringRexToFront: @escaping @Sendable () async -> Void = {}) {
+    /// - Parameters:
+    ///   - homeFolder: where a command runs when nothing gives it a working directory.
+    ///   - bringRexToFront: activates the Rex app (an AppKit job, so the app supplies it).
+    public init(
+        runner: any RexRunner,
+        homeFolder: String = NSHomeDirectory(),
+        bringRexToFront: @escaping @Sendable () async -> Void = {}
+    ) {
         self.runner = runner
+        self.homeFolder = homeFolder
         self.bringRexToFront = bringRexToFront
     }
 
@@ -32,28 +43,39 @@ public final class RexPlugin: Plugin {
         return AsyncStream { continuation in
             let task = Task {
                 let snapshot = await state.snapshot(using: runner)
-                let remoteControlOff = await state.remoteControlOff
-                continuation.yield(ResultBatch(Self.results(from: snapshot, remoteControlOff: remoteControlOff)))
+                let results: [Result]
+                if let scope = query.scope {
+                    results = await Self.results(in: scope, text: query.text, snapshot: snapshot, state: state)
+                } else {
+                    let remoteControlOff = await state.remoteControlOff
+                    results = Self.results(from: snapshot, remoteControlOff: remoteControlOff)
+                }
+                continuation.yield(ResultBatch(results))
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
         }
     }
 
+    public func perform(_ result: Result, action: Action) async -> Outcome {
+        switch action.id {
+        case Self.goToSession.id:
+            return await goTo(result)
+        case Self.runHere.id:
+            guard let request = await state.request(for: Self.pickedRunID) else { return .stayOpen }
+            return await openTab(in: result.id, cwd: request.cwd, Self.shell(request.command))
+        default:
+            guard let request = await state.request(for: result.id) else { return .stayOpen }
+            return await run(request, action: action)
+        }
+    }
+
     /// ↩ selects the session in the Rex app (`do session.select`, which needs Remote Control), focuses
     /// the tab, fronts Rex and dismisses.
-    public func perform(_ result: Result, action: Action) async -> Outcome {
-        guard action.id == Self.goToSession.id,
-              let target = await state.target(of: result.id)
-        else { return .stayOpen }
+    private func goTo(_ result: Result) async -> Outcome {
+        guard let target = await state.target(of: result.id) else { return .stayOpen }
         do {
-            let select = try await runner.run(["do", "session.select", "session_id=\(target.session)"])
-            guard select.exitCode == 0 else {
-                // The app refuses client actions while Remote Control is off.
-                await state.setRemoteControlOff(true)
-                return .stayOpen
-            }
-            await state.setRemoteControlOff(false)
+            guard try await select(target.session) else { return .stayOpen }
             if let tab = target.tab {
                 _ = try await runner.run(["focus", "-s", target.session, tab])
             }
@@ -63,6 +85,154 @@ public final class RexPlugin: Plugin {
         await bringRexToFront()
         return .dismiss
     }
+
+    /// Shows `session` in the Rex app, learning whether Remote Control is on from whether the app accepts.
+    private func select(_ session: String) async throws(RexNotFound) -> Bool {
+        let select = try await runner.run(["do", "session.select", "session_id=\(session)"])
+        // The app refuses client actions while Remote Control is off.
+        await state.setRemoteControlOff(select.exitCode != 0)
+        return select.exitCode == 0
+    }
+
+    // MARK: Run in Rex and Ask Claude
+
+    private static let runInRex = Command(
+        id: "run-in-rex", name: "Run in Rex", icon: .symbol(name: "apple.terminal"),
+        placeholder: "Type a command…", parameters: [cwdParameter], kind: .entersScope
+    )
+    private static let askClaude = Command(
+        id: "ask-claude", name: "Ask Claude", icon: .symbol(name: "sparkles"),
+        placeholder: "Ask Claude…", kind: .entersScope
+    )
+    /// Run in Rex's ⌥↩: a nested Scope where the user picks the session to run in.
+    private static let pickSession = Command(
+        id: "pick-session", name: "Pick Session", icon: .symbol(name: "rectangle.stack"),
+        placeholder: "Pick a session…", parameters: [commandParameter, cwdParameter],
+        appearsAtRoot: false, kind: .entersScope
+    )
+    private static let cwdParameter = "cwd"
+    private static let commandParameter = "command"
+
+    private static let runInNewTab = Action(id: "run-tab", label: "Run in New Tab")
+    private static let runInSplit = Action(id: "run-split", label: "Run in Split")
+    private static let runInSession = Action(id: "run-session", label: "Run in Session…")
+    private static let runHere = Action(id: "run-here", label: "Run Here")
+    private static let askInNewTab = Action(id: "ask-tab", label: "Ask in New Tab")
+
+    private static let runID = "run"
+    private static let askID = "ask"
+    /// Where the session picker keeps the command and working directory its Results run.
+    private static let pickedRunID = "pick-session"
+
+    /// What a Run in Rex or Ask Claude Result runs, kept by the Plugin until it's picked.
+    struct Request: Sendable {
+        var command: String
+        var cwd: String?
+    }
+
+    private static func results(in scope: ScopeTarget, text: String, snapshot: RexSnapshot?, state: State) async -> [Result] {
+        guard let snapshot else { return [notFoundResult] }
+        let cwd = scope.parameters[cwdParameter]
+        switch scope.commandID {
+        case runInRex.id:
+            guard !text.isEmpty else { return [] }
+            await state.setRequest(Request(command: text, cwd: cwd), for: runID)
+            return [Result(
+                id: runID,
+                title: "Run `\(text)`",
+                icon: runInRex.icon,
+                actions: .available(primary: runInNewTab, secondary: [.command: runInSplit, .option: runInSession])
+            )]
+        case pickSession.id:
+            guard let command = scope.parameters[commandParameter] else { return [] }
+            await state.setRequest(Request(command: command, cwd: cwd), for: pickedRunID)
+            return snapshot.sessions.map { session in
+                Result(
+                    id: session.id,
+                    title: session.label,
+                    subtitle: "Run `\(command)` here",
+                    icon: .symbol(name: "rectangle.stack"),
+                    actions: .available(primary: runHere)
+                )
+            }
+        case askClaude.id:
+            guard !text.isEmpty else { return [] }
+            await state.setRequest(Request(command: text, cwd: nil), for: askID)
+            return [Result(id: askID, title: "Ask Claude “\(text)”", icon: askClaude.icon, actions: .available(primary: askInNewTab))]
+        default:
+            return []
+        }
+    }
+
+    private func run(_ request: Request, action: Action) async -> Outcome {
+        switch action.id {
+        case Self.runInNewTab.id:
+            return await openTab(in: nil, cwd: request.cwd, Self.shell(request.command))
+        case Self.runInSplit.id:
+            return await split(request.command, cwd: request.cwd)
+        case Self.runInSession.id:
+            var parameters = [Self.commandParameter: request.command]
+            parameters[Self.cwdParameter] = request.cwd
+            return .enterScope(ScopeTarget(pluginID: id, commandID: Self.pickSession.id, parameters: parameters))
+        case Self.askInNewTab.id:
+            // Rex's `--interactive` reads ~/.zshrc, so `claude` is found where the user's terminals find it.
+            return await openTab(in: nil, cwd: nil, ["--interactive", "--json", "--", "claude", request.command])
+        default:
+            return .stayOpen
+        }
+    }
+
+    /// The zsh a typed command runs through: a login, interactive one, so ~/.zshrc's PATH and aliases
+    /// apply, started directly so Rex doesn't wrap it in another shell. The tab stays open to read.
+    private static func shell(_ command: String) -> [String] {
+        ["--shell=none", "--keep-open", "--json", "--", "/bin/zsh", "-l", "-i", "-c", command]
+    }
+
+    /// Runs `rex run` (which opens a focused tab) in `sessionID`, or the current session, working in
+    /// `cwd`, else the session's focused pane's cwd, else the home folder. Then shows the session in Rex,
+    /// fronts Rex, and remembers the new tab and its session as picked.
+    private func openTab(in sessionID: String?, cwd: String?, _ tail: [String]) async -> Outcome {
+        guard let snapshot = await state.snapshot(using: runner),
+              let session = sessionID.map({ id in snapshot.sessions.first { $0.id == id } }) ?? snapshot.currentSession
+        else { return .stayOpen }
+        let cwd = cwd ?? session.activeTab?.focusedPane?.cwd ?? homeFolder
+        do {
+            let output = try await runner.run(["run", "-s", session.id, "-c", cwd] + tail)
+            guard output.exitCode == 0 else { return .stayOpen }
+            _ = try await select(session.id)
+            await bringRexToFront()
+            let opened = try? JSONDecoder().decode(RunJSON.self, from: Data(output.stdout.utf8))
+            return .dismissRemembering((opened?.window_id.map { [$0] } ?? []) + [session.id])
+        } catch {
+            return .stayOpen
+        }
+    }
+
+    /// Splits the current session's focused pane to the right and runs `command` there.
+    private func split(_ command: String, cwd: String?) async -> Outcome {
+        guard let session = await state.snapshot(using: runner)?.currentSession else { return .stayOpen }
+        let pane = session.activeTab?.focusedPane
+        let cwd = cwd ?? pane?.cwd ?? homeFolder
+        let anchor = pane.map { ["-b", $0.id] } ?? []
+        do {
+            let output = try await runner.run(
+                ["split", "-s", session.id] + anchor + ["--split=right", "-c", cwd] + Self.shell(command)
+            )
+            guard output.exitCode == 0 else { return .stayOpen }
+            _ = try await select(session.id)
+        } catch {
+            return .stayOpen
+        }
+        await bringRexToFront()
+        return .dismiss
+    }
+
+    /// What `rex run --json` prints, as far as Kuzamil reads it.
+    private struct RunJSON: Decodable {
+        var window_id: String?
+    }
+
+    // MARK: Root Results
 
     private static let goToSession = Action(id: "go-to", label: "Go to Session")
     private static let goToTab = Action(id: "go-to", label: "Go to Tab")
@@ -162,6 +332,17 @@ public final class RexPlugin: Plugin {
 
         func setRemoteControlOff(_ off: Bool) {
             remoteControlOff = off
+        }
+
+        /// What each Run in Rex or Ask Claude Result last shown runs, by Result id.
+        private var requests: [String: Request] = [:]
+
+        func setRequest(_ request: Request, for resultID: String) {
+            requests[resultID] = request
+        }
+
+        func request(for resultID: String) -> Request? {
+            requests[resultID]
         }
 
         /// The session (and tab, for a tab) a Root Result stands for, from the latest snapshot.

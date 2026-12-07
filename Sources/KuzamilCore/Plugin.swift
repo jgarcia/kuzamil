@@ -73,14 +73,24 @@ public struct Command: Hashable, Sendable {
     public var id: String
     public var name: String
     public var icon: Icon?
+    /// The search field's placeholder inside this Command's Scope ("Search files…").
+    public var placeholder: String?
     /// Names of the parameters another Plugin's Action may pass when entering this Command's Scope.
     public var parameters: [String]
     public var kind: Kind
 
-    public init(id: String, name: String, icon: Icon? = nil, parameters: [String] = [], kind: Kind) {
+    public init(
+        id: String,
+        name: String,
+        icon: Icon? = nil,
+        placeholder: String? = nil,
+        parameters: [String] = [],
+        kind: Kind
+    ) {
         self.id = id
         self.name = name
         self.icon = icon
+        self.placeholder = placeholder
         self.parameters = parameters
         self.kind = kind
     }

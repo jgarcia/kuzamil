@@ -28,7 +28,7 @@ final class LauncherWindowController {
     private var screen: NSScreen?
     /// True from the start of the Reveal until the start of its reverse.
     private var isShown = false
-    private var rows = 0
+    private var layout = LauncherView.Layout()
     /// Bumped on every summon, dismissal, resize and screen change so motion finishing late from
     /// an earlier one never moves or hides the window.
     private var generation = 0
@@ -43,8 +43,8 @@ final class LauncherWindowController {
         panel.contentView = hosting
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.panel, let key = Self.key(for: event) else { return event }
-            self.launcher.handle(key)
-            return nil
+            // Keys the engine leaves alone (⌫ with text in the field) go on to the field.
+            return self.launcher.handle(key) ? nil : event
         }
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -56,36 +56,36 @@ final class LauncherWindowController {
 
     // MARK: Following the engine
 
-    /// Re-runs whenever the engine's open state or Result count changes.
+    /// Re-runs whenever the engine's open state, Result count or Scope depth changes.
     private func observe() {
-        let (isOpen, rows) = withObservationTracking {
-            (launcher.isOpen, launcher.results.count)
+        let (isOpen, layout) = withObservationTracking {
+            (launcher.isOpen, LauncherView.Layout(rows: launcher.results.count, hasBreadcrumb: !launcher.scopes.isEmpty))
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
         }
         if isOpen, !isShown {
-            show(rows: rows)
+            show(layout)
         } else if !isOpen, isShown {
             hide()
-        } else if isOpen, rows != self.rows {
-            resize(rows: rows)
+        } else if isOpen, layout != self.layout {
+            resize(layout)
         }
     }
 
     // MARK: The Reveal
 
-    private func show(rows: Int) {
+    private func show(_ layout: LauncherView.Layout) {
         generation += 1
         summons += 1
         let token = generation
         let summon = summons
         isShown = true
-        self.rows = rows
+        self.layout = layout
         previousApp = NSWorkspace.shared.frontmostApplication
         let screen = Self.screenUnderMouse()
         self.screen = screen
         let origin = Origin(for: ScreenGeometry(screen))
-        let contentHeight = LauncherView.height(rows: rows)
+        let contentHeight = LauncherView.height(layout)
 
         withTransaction(Transaction(animation: nil)) {
             reveal.collapse(to: origin)
@@ -137,15 +137,15 @@ final class LauncherWindowController {
         log.info("dismissed; frontmost=\(now?.localizedName ?? "?", privacy: .public) (\(same ? "unchanged" : "changed", privacy: .public))")
     }
 
-    /// Grows or shrinks the shape with the Result count. The window grows before the shape does
+    /// Grows or shrinks the shape with the Result count and breadcrumb. The window grows before the shape does
     /// and shrinks after it has settled, so the shape is never cut off.
-    private func resize(rows: Int) {
+    private func resize(_ layout: LauncherView.Layout) {
         guard let screen = currentScreen() else { return }
         generation += 1
         let token = generation
-        self.rows = rows
+        self.layout = layout
         let origin = Origin(for: ScreenGeometry(screen))
-        let contentHeight = LauncherView.height(rows: rows)
+        let contentHeight = LauncherView.height(layout)
         let target = origin.openFrame(contentHeight: contentHeight)
         panel.setFrame(Self.withOvershootRoom(target).union(panel.frame), display: true)
         reveal.contentHeight = max(reveal.contentHeight, contentHeight)
@@ -160,7 +160,7 @@ final class LauncherWindowController {
     private func snapWindow(ifStill token: Int) {
         guard token == generation, isShown, let screen = currentScreen() else { return }
         let origin = Origin(for: ScreenGeometry(screen))
-        let contentHeight = LauncherView.height(rows: rows)
+        let contentHeight = LauncherView.height(layout)
         reveal.contentHeight = contentHeight
         panel.setFrame(origin.openFrame(contentHeight: contentHeight), display: true)
     }
@@ -173,7 +173,7 @@ final class LauncherWindowController {
         guard let screen = currentScreen() else { return }
         generation += 1
         let origin = Origin(for: ScreenGeometry(screen))
-        let contentHeight = LauncherView.height(rows: rows)
+        let contentHeight = LauncherView.height(layout)
         withTransaction(Transaction(animation: nil)) {
             reveal.bandHeight = origin.bandHeight
             reveal.contentHeight = contentHeight

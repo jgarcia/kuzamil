@@ -333,7 +333,7 @@ struct LauncherTests {
 
         launcher.handle(.enter())
         try await eventually { !plugin.performed.isEmpty }
-        launcher.handle(.escape)
+        launcher.dismiss()
         launcher.summon()
         try await Task.sleep(for: .milliseconds(200))
 
@@ -388,7 +388,7 @@ struct LauncherTests {
 
     // MARK: Summoning and dismissing
 
-    @Test func escapeDismisses() async throws {
+    @Test func escapeOnAnEmptyQueryAtTheRootDismisses() async throws {
         let plugin = FakePlugin()
         let launcher = Launcher(registry: PluginRegistry([plugin]))
         launcher.summon()

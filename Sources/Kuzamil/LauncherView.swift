@@ -8,11 +8,20 @@ struct LauncherView: View {
     static let width: CGFloat = Origin.openWidth
     static let fieldHeight: CGFloat = 52
     static let rowHeight: CGFloat = 52
+    static let breadcrumbHeight: CGFloat = 22
     static let maxVisibleRows = 7
 
+    /// What the content's height depends on.
+    struct Layout: Equatable {
+        var rows = 0
+        /// Inside a Scope, a breadcrumb line sits under the field.
+        var hasBreadcrumb = false
+    }
+
     /// The content's height below the band; the Reveal adds the band above it.
-    static func height(rows: Int) -> CGFloat {
-        fieldHeight + CGFloat(min(rows, maxVisibleRows)) * rowHeight + (rows > 0 ? 8 : 0)
+    static func height(_ layout: Layout) -> CGFloat {
+        fieldHeight + (layout.hasBreadcrumb ? breadcrumbHeight : 0)
+            + CGFloat(min(layout.rows, maxVisibleRows)) * rowHeight + (layout.rows > 0 ? 8 : 0)
     }
 
     let launcher: Launcher
@@ -22,15 +31,20 @@ struct LauncherView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
+                ResultIcon(icon: launcher.fieldIcon)
                     .foregroundStyle(.secondary)
-                TextField("Search", text: Binding(get: { launcher.query }, set: { launcher.setQuery($0) }))
+                    .frame(width: 22, height: 22)
+                TextField(launcher.placeholder, text: Binding(get: { launcher.query }, set: { launcher.setQuery($0) }))
                     .textFieldStyle(.plain)
                     .font(.system(size: 20))
                     .focused($fieldFocused)
             }
             .padding(.horizontal, 16)
             .frame(height: Self.fieldHeight)
+
+            if !launcher.breadcrumb.isEmpty {
+                Breadcrumb(titles: launcher.breadcrumb)
+            }
 
             if !launcher.results.isEmpty {
                 ScrollViewReader { proxy in
@@ -61,6 +75,26 @@ struct LauncherView: View {
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .onChange(of: focus.token, initial: true) { fieldFocused = true }
+    }
+}
+
+/// The Scope stack under the field ("Files › Run in Rex"), with how to back out.
+private struct Breadcrumb: View {
+    let titles: [String]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(titles.joined(separator: " › "))
+                .lineLimit(1)
+                .truncationMode(.head)
+            Spacer(minLength: 8)
+            Text("esc back")
+                .foregroundStyle(.white.opacity(0.3))
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(.white.opacity(0.55))
+        .padding(.horizontal, 18)
+        .frame(height: LauncherView.breadcrumbHeight, alignment: .top)
     }
 }
 

@@ -142,6 +142,19 @@ struct LauncherTests {
         try await eventually("stream terminated") { plugin.terminatedQueries == ["a"] }
     }
 
+    @Test func eachResultIsLabelledWithThePluginThatContributedIt() async throws {
+        let apps = FakePlugin(id: "apps", results: [result("safari", "Safari")])
+        let rex = FakePlugin(id: "rex", results: [result("tab", "sandbox")])
+        let launcher = Launcher(registry: PluginRegistry([apps, rex]))
+        launcher.summon()
+        launcher.setQuery("sa")
+        try await eventually { launcher.results.count == 2 }
+
+        let labels = Dictionary(uniqueKeysWithValues: launcher.results.map { ($0.result.id, launcher.pluginName(of: $0)) })
+
+        #expect(labels == ["safari": "Apps", "tab": "Rex"])
+    }
+
     // MARK: Selection
 
     @Test func aNewQuerySelectsTheTopResult() async throws {
@@ -275,6 +288,38 @@ struct LauncherTests {
         #expect(plugin.performed.map(\.resultID) == ["two"])
         #expect(plugin.performed.map(\.actionID) == ["open"])
         #expect(plugin.events == ["summoned", "dismissed"])
+    }
+
+    @Test func clickingARowRunsItsPrimaryActionAndSelectsIt() async throws {
+        let reveal = Action(id: "reveal", label: "Reveal in Finder")
+        let plugin = FakePlugin(results: [result("one", "a one"), result("two", "a two", secondary: [.command: reveal])])
+        plugin.outcome = .stayOpen
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+        launcher.summon()
+        launcher.setQuery("a")
+        try await eventually { launcher.results.count == 2 }
+
+        launcher.click(launcher.results[1].id)
+        try await eventually { !plugin.performed.isEmpty }
+
+        #expect(plugin.performed.map(\.resultID) == ["two"])
+        #expect(plugin.performed.map(\.actionID) == ["open"])
+        #expect(launcher.selectedResult?.result.id == "two")
+    }
+
+    @Test func clickingAnInformationalRowDoesNothing() async throws {
+        let plugin = FakePlugin(results: [result("one", "a one"), informational("info", "a note")])
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+        launcher.summon()
+        launcher.setQuery("a")
+        try await eventually { launcher.results.count == 2 }
+
+        launcher.click(launcher.results[1].id)
+        try await settle()
+
+        #expect(plugin.performed.isEmpty)
+        #expect(launcher.selectedResult?.result.id == "one")
+        #expect(launcher.isOpen)
     }
 
     @Test func aSlowActionFromAnEarlierSummonDoesNotDismissTheLauncherSummonedSince() async throws {

@@ -125,5 +125,9 @@ public enum Outcome: Hashable, Sendable {
     /// time (such as a Rex tab the Action just opened).
     case dismissRemembering([String])
     case stayOpen
+    /// The Action couldn't be done. The Launcher stays open, beeps, and asks again for the current
+    /// query's Results, so a problem the Plugin just learnt shows as an informational Result wherever
+    /// informational Results show.
+    case failed
     case enterScope(ScopeTarget)
 }

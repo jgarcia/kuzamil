@@ -93,22 +93,26 @@ public final class RexPlugin: Plugin {
     private func goTo(_ result: Result) async -> Outcome {
         guard let target = await state.target(of: result.id) else { return .stayOpen }
         do {
-            guard try await select(target.session) else { return .stayOpen }
+            guard try await select(target.session) else { return .failed }
             if let focus = target.pane ?? target.tab {
                 _ = try await runner.run(["focus", "-s", target.session, focus])
             }
         } catch {
-            return .stayOpen
+            return .failed
         }
         await bringRexToFront()
         return .dismiss
     }
 
-    /// Shows `session` in the Rex app, learning whether Remote Control is on from whether the app accepts.
+    /// Shows `session` in the Rex app. Learns that Remote Control is off when the app refuses for that
+    /// reason, and that it's on when the app accepts; other failures say nothing about it.
     private func select(_ session: String) async throws(RexNotFound) -> Bool {
         let select = try await runner.run(["do", "session.select", "session_id=\(session)"])
-        // The app refuses client actions while Remote Control is off.
-        await state.setRemoteControlOff(select.exitCode != 0)
+        if select.exitCode == 0 {
+            await state.setRemoteControlOff(false)
+        } else if select.isRemoteControlOff {
+            await state.setRemoteControlOff(true)
+        }
         return select.exitCode == 0
     }
 
@@ -188,7 +192,8 @@ public final class RexPlugin: Plugin {
             }
         case tabsOfSession.id:
             guard let session = snapshot.sessions.first(where: { $0.id == scope.parameters[sessionParameter] }) else { return [] }
-            return session.tabs.map { tabResult($0, in: session) }
+            let info = await state.remoteControlOff ? [remoteControlOffResult] : []
+            return info + session.tabs.map { tabResult($0, in: session) }
         case panesOfTab.id:
             guard let session = snapshot.sessions.first(where: { $0.id == scope.parameters[sessionParameter] }),
                   let tab = session.tabs.first(where: { $0.id == scope.parameters[tabParameter] })
@@ -197,7 +202,8 @@ public final class RexPlugin: Plugin {
                 return [notFoundResult]
             }
             await state.setPanes(panes.map(\.id), of: session.id)
-            return zip(tab.panes, panes).map { ref, pane in paneResult(pane, label: ref.label) }
+            let info = await state.remoteControlOff ? [remoteControlOffResult] : []
+            return info + zip(tab.panes, panes).map { ref, pane in paneResult(pane, label: ref.label) }
         case askClaude.id:
             guard !text.isEmpty else { return [] }
             await state.setRequest(Request(command: text, cwd: nil), for: askID)
@@ -239,13 +245,13 @@ public final class RexPlugin: Plugin {
         let cwd = cwd ?? tab?.focusedPane?.cwd ?? homeFolder
         do {
             let output = try await runner.run(["run", "-s", session.id, "-c", cwd] + tail)
-            guard output.exitCode == 0 else { return .stayOpen }
+            guard output.exitCode == 0 else { return .failed }
             _ = try await select(session.id)
             await bringRexToFront()
             let opened = try? JSONDecoder().decode(RunJSON.self, from: Data(output.stdout.utf8))
             return .dismissRemembering((opened?.window_id.map { [$0] } ?? []) + [session.id])
         } catch {
-            return .stayOpen
+            return .failed
         }
     }
 
@@ -260,10 +266,10 @@ public final class RexPlugin: Plugin {
             let output = try await runner.run(
                 ["split", "-s", session.id] + anchor + ["--split=right", "-c", cwd] + Self.shell(command)
             )
-            guard output.exitCode == 0 else { return .stayOpen }
+            guard output.exitCode == 0 else { return .failed }
             _ = try await select(session.id)
         } catch {
-            return .stayOpen
+            return .failed
         }
         await bringRexToFront()
         return .dismiss
@@ -348,7 +354,8 @@ public final class RexPlugin: Plugin {
             title: paneTitle ?? tab.label,
             subtitle: ([session.label] + (cwd.map { [$0] } ?? [])).joined(separator: " · "),
             icon: .symbol(name: "terminal"),
-            extraMatchFields: [session.label, tab.label] + (paneTitle.map { [$0] } ?? []),
+            // The focused pane's title is matched as the title itself.
+            extraMatchFields: [session.label, tab.label],
             badge: pane?.programStatus.flatMap(claudeBadge),
             actions: .available(primary: goToTab, secondary: [.command: showPanes, .option: runInRexHere])
         )

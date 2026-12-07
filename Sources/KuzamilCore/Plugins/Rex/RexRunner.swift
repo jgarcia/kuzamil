@@ -3,11 +3,20 @@ import Foundation
 /// What one `rex` call printed and how it exited.
 public struct RexOutput: Hashable, Sendable {
     public var stdout: String
+    /// Where `rex` explains a failure, such as the Rex app refusing an action.
+    public var stderr: String
     public var exitCode: Int32
 
-    public init(stdout: String, exitCode: Int32 = 0) {
+    public init(stdout: String, stderr: String = "", exitCode: Int32 = 0) {
         self.stdout = stdout
+        self.stderr = stderr
         self.exitCode = exitCode
+    }
+
+    /// Whether the Rex app refused a client action because its Remote Control setting is off. It says
+    /// so on stderr: "Rex.app is not accepting actions. Turn on Remote Control in its Settings under General."
+    public var isRemoteControlOff: Bool {
+        exitCode != 0 && stderr.contains("Turn on Remote Control")
     }
 }
 
@@ -53,8 +62,9 @@ public struct ProcessRexRunner: RexRunner {
             process.executableURL = URL(filePath: path)
             process.arguments = arguments
             let stdout = Pipe()
+            let stderr = Pipe()
             process.standardOutput = stdout
-            process.standardError = FileHandle.nullDevice
+            process.standardError = stderr
             process.standardInput = FileHandle.nullDevice
             do {
                 try process.run()
@@ -62,12 +72,20 @@ public struct ProcessRexRunner: RexRunner {
                 continuation.resume(returning: RexOutput(stdout: "", exitCode: 127))
                 return
             }
-            // Read on a background queue so a large output can't fill the pipe and stall the process.
+            // Read both pipes on background queues so a large output on either can't fill its pipe and
+            // stall the process.
             DispatchQueue.global().async {
+                var errorData = Data()
+                let readingErrors = DispatchGroup()
+                DispatchQueue.global().async(group: readingErrors) {
+                    errorData = stderr.fileHandleForReading.readDataToEndOfFile()
+                }
                 let data = stdout.fileHandleForReading.readDataToEndOfFile()
+                readingErrors.wait()
                 process.waitUntilExit()
                 continuation.resume(returning: RexOutput(
                     stdout: String(decoding: data, as: UTF8.self),
+                    stderr: String(decoding: errorData, as: UTF8.self),
                     exitCode: process.terminationStatus
                 ))
             }

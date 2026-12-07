@@ -121,6 +121,14 @@ enum RexFixture {
 
     static func ok(_ stdout: String) -> RexOutput { RexOutput(stdout: stdout, exitCode: 0) }
 
+    /// How Rex.app (recorded from 1.0.0) refuses a client action such as `session.select` while Remote
+    /// Control is off.
+    static let remoteControlOff = RexOutput(
+        stdout: "",
+        stderr: "Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under General.\n",
+        exitCode: 1
+    )
+
     static let snapshotCalls: Set<[String]> = [
         ["ls", "--json"],
         ["session", "inspect", lagoon, "--json"],

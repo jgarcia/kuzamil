@@ -330,8 +330,20 @@ public final class Launcher {
             }
             dismiss()
         case .stayOpen: break
+        case .failed:
+            beeps += 1
+            refresh()
         case let .enterScope(target): enter(target)
         }
+    }
+
+    /// Asks again for the current query's Results, keeping those shown (and the selection, while it's
+    /// there) until the new batches replace them.
+    private func refresh() {
+        queryTasks.forEach { $0.cancel() }
+        queryTasks = []
+        selectionMoved = selection != nil
+        startQuery()
     }
 
     private func moveSelection(by step: Int) {

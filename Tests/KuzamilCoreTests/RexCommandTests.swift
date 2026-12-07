@@ -168,13 +168,13 @@ struct RexCommandTests {
         #expect(calls.first == run)
     }
 
-    @Test func aFailedRunStaysOpen() async throws {
+    @Test func aFailedRunFails() async throws {
         let rex = FakeRexRunner() // answers the run with exit 1
 
         let (outcome, calls) = try await pick("make test", in: Self.runInRex, plugin: makePlugin(rex), rex: rex)
 
         #expect(calls.count == 1)
-        #expect(outcome == .stayOpen)
+        #expect(outcome == .failed)
     }
 
     @Test func commandReturnSplitsTheFocusedPaneToTheRightAndDismisses() async throws {

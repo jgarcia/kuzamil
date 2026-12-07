@@ -62,7 +62,7 @@ struct RexPluginTests {
 
         #expect(tab.title == "Implement the Rex Plugin")
         #expect(tab.subtitle == "twilight-lagoon · ~/Code/kuzamil")
-        #expect(Set(tab.extraMatchFields) == ["twilight-lagoon", "Window d0ef4d49", "Implement the Rex Plugin"])
+        #expect(tab.extraMatchFields == ["twilight-lagoon", "Window d0ef4d49"]) // the title matches as itself
         #expect(tab.action(for: nil)?.label == "Go to Tab")
     }
 
@@ -148,11 +148,9 @@ struct RexPluginTests {
         #expect(outcome == .dismiss)
     }
 
-    @Test func whenRemoteControlIsOffReturnStaysOpenAndAnInformationalResultSaysHowToTurnItOn() async throws {
+    @Test func whenRemoteControlIsOffReturnFailsAndAnInformationalResultSaysHowToTurnItOn() async throws {
         let rex = FakeRexRunner()
-        // Rex.app refuses client actions with Remote Control off: "Error: Rex.app is not accepting actions.
-        // Turn on Remote Control in its Settings under General." on stderr, exit 1.
-        rex.answer(["do", "session.select", "session_id=\(F.lagoon)"], with: RexOutput(stdout: "", exitCode: 1))
+        rex.answer(["do", "session.select", "session_id=\(F.lagoon)"], with: F.remoteControlOff)
         let fronted = FrontingRecorder()
         let plugin = RexPlugin(runner: rex, bringRexToFront: { fronted.record() })
         let tab = try #require(await rootResults(plugin, "a").first { $0.id == F.claudeTab })
@@ -160,13 +158,29 @@ struct RexPluginTests {
         let outcome = await plugin.perform(tab, action: try #require(tab.action(for: nil)))
         let results = await rootResults(plugin, "rex")
 
-        #expect(outcome == .stayOpen)
+        #expect(outcome == .failed)
         #expect(fronted.count == 0)
         #expect(!rex.calls.contains { $0.first == "focus" })
         let info = try #require(results.first { $0.isInformational })
         #expect(info.title == "Rex Remote Control is off")
         #expect(info.subtitle == "Turn on Remote Control in Rex Settings under General to jump to sessions and tabs")
         #expect(results.contains { $0.id == F.claudeTab })
+    }
+
+    @Test func aSelectFailingForAnotherReasonFailsWithoutSayingRemoteControlIsOff() async throws {
+        let rex = FakeRexRunner()
+        rex.answer(
+            ["do", "session.select", "session_id=\(F.lagoon)"],
+            with: RexOutput(stdout: "", stderr: "Error: no app client is connected\n", exitCode: 1)
+        )
+        let plugin = RexPlugin(runner: rex)
+        let tab = try #require(await rootResults(plugin, "a").first { $0.id == F.claudeTab })
+
+        let outcome = await plugin.perform(tab, action: try #require(tab.action(for: nil)))
+        let results = await rootResults(plugin, "rex")
+
+        #expect(outcome == .failed)
+        #expect(!results.contains { $0.isInformational })
     }
 
     @Test @MainActor func typingFiltersTheSnapshotLocallyWithoutRunningRexPerKeystroke() async throws {

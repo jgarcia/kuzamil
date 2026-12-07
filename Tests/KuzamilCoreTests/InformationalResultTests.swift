@@ -32,6 +32,25 @@ struct InformationalResultTests {
         #expect(launcher.selectedResult?.result.id == "rep")
     }
 
+    @Test func aFailedActionBeepsKeepsTheSelectionAndShowsTheProblemItTurnedUpAtOnce() async throws {
+        let (launcher, plugin) = try await launcherInScope([result("one", "a one"), result("two", "a two")], outcome: .failed)
+        launcher.handle(.down)
+        let problem = informational("off", "Remote Control is off")
+        plugin.respond { _, c in
+            c.yield(ResultBatch([result("one", "a one"), result("two", "a two"), problem]))
+            c.finish()
+        }
+
+        launcher.handle(.enter())
+        try await eventually("problem shown") { launcher.results.first?.result.id == "off" }
+
+        #expect(launcher.beeps == 1)
+        #expect(launcher.isOpen)
+        #expect(launcher.query == "a")
+        #expect(launcher.results.count == 3)
+        #expect(launcher.selectedResult?.result.id == "two")
+    }
+
     @Test func insideAScopeInformationalResultsShowFirstInAPreOrderedBatchToo() async throws {
         let plugin = FakePlugin(id: "files", answersAtRoot: false, commands: [files])
         plugin.respond { _, c in

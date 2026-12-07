@@ -165,6 +165,32 @@ struct FilesPluginTests {
         #expect(outcome == .dismiss)
     }
 
+    @Test func commandReturnRevealsTheFileInFinderAndDismisses() async throws {
+        let (plugin, _) = plugin([item("/Users/me/Documents/report.txt")])
+        let report = try #require(await scopeResults(plugin, "rep").first)
+        let reveal = try #require(report.action(for: .command))
+
+        let outcome = await plugin.perform(report, action: reveal)
+
+        #expect(reveal.label == "Reveal in Finder")
+        #expect(workspace.revealed == ["/Users/me/Documents/report.txt"])
+        #expect(workspace.opened.isEmpty && workspace.copied.isEmpty)
+        #expect(outcome == .dismiss)
+    }
+
+    @Test func optionReturnCopiesThePathAndDismisses() async throws {
+        let (plugin, _) = plugin([item("/Users/me/Documents/report.txt")])
+        let report = try #require(await scopeResults(plugin, "rep").first)
+        let copy = try #require(report.action(for: .option))
+
+        let outcome = await plugin.perform(report, action: copy)
+
+        #expect(copy.label == "Copy Path")
+        #expect(workspace.copied == ["/Users/me/Documents/report.txt"])
+        #expect(workspace.opened.isEmpty && workspace.revealed.isEmpty)
+        #expect(outcome == .dismiss)
+    }
+
     @Test @MainActor func filesAreFoundAndOpenedInsideTheFilesScope() async throws {
         let (plugin, _) = plugin([item("/Users/me/Documents/report.txt")])
         let launcher = Launcher(registry: PluginRegistry([plugin]))

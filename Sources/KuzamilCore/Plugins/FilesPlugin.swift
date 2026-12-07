@@ -58,6 +58,8 @@ public final class FilesPlugin: Plugin {
         placeholder: "Search files…", kind: .entersScope
     )
     private static let open = Action(id: "open", label: "Open")
+    private static let reveal = Action(id: "reveal", label: "Reveal in Finder")
+    private static let copyPath = Action(id: "copy-path", label: "Copy Path")
 
     public let commands = [files]
     private let spotlight: any SpotlightQuery
@@ -105,7 +107,12 @@ public final class FilesPlugin: Plugin {
     }
 
     public func perform(_ result: Result, action: Action) async -> Outcome {
-        await workspace.open(path: result.id)
+        let path = result.id
+        switch action.id {
+        case Self.reveal.id: await workspace.revealInFinder(path: path)
+        case Self.copyPath.id: await workspace.copyToClipboard(path)
+        default: await workspace.open(path: path)
+        }
         return .dismiss
     }
 
@@ -144,7 +151,7 @@ public final class FilesPlugin: Plugin {
             title: item.name,
             subtitle: abbreviated,
             icon: .fileIcon(path: item.path),
-            actions: .available(primary: open)
+            actions: .available(primary: open, secondary: [.command: reveal, .option: copyPath])
         )
     }
 }

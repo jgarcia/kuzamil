@@ -186,4 +186,16 @@ struct PickHistoryTests {
         let reloaded = Launcher(registry: PluginRegistry([notes]), history: makeHistory(file: file))
         #expect(try await titles(for: "note", in: reloaded) == ["Notes", "Notepad", "Notebook", "Banknote"])
     }
+
+    @Test func anActionCanDismissRememberingOtherResultsOfItsPluginAsPicked() async throws {
+        let plugin = FakePlugin(results: [result("make", "Make a tab"), result("old", "tab one"), result("new", "tab two")])
+        let launcher = Launcher(registry: PluginRegistry([plugin]), history: makeHistory())
+        #expect(try await titles(for: "tab", in: launcher) == ["tab one", "tab two", "Make a tab"])
+
+        plugin.outcome = .dismissRemembering(["new"])
+        try await pick("Make a tab", for: "make", in: launcher)
+
+        // "tab two" was never picked from the list, but now outranks "tab one" by frecency.
+        #expect(try await titles(for: "tab", in: launcher) == ["tab two", "tab one", "Make a tab"])
+    }
 }

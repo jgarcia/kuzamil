@@ -77,6 +77,9 @@ public struct Command: Hashable, Sendable {
     public var placeholder: String?
     /// Names of the parameters another Plugin's Action may pass when entering this Command's Scope.
     public var parameters: [String]
+    /// Whether the Command is matched at the Root. One that doesn't is only reached by an Action that
+    /// enters its Scope (such as Rex's session picker inside Run in Rex).
+    public var appearsAtRoot: Bool
     public var kind: Kind
 
     public init(
@@ -85,6 +88,7 @@ public struct Command: Hashable, Sendable {
         icon: Icon? = nil,
         placeholder: String? = nil,
         parameters: [String] = [],
+        appearsAtRoot: Bool = true,
         kind: Kind
     ) {
         self.id = id
@@ -92,6 +96,7 @@ public struct Command: Hashable, Sendable {
         self.icon = icon
         self.placeholder = placeholder
         self.parameters = parameters
+        self.appearsAtRoot = appearsAtRoot
         self.kind = kind
     }
 }
@@ -112,6 +117,9 @@ public struct ScopeTarget: Hashable, Sendable {
 /// What the Launcher does after a Plugin performs an Action.
 public enum Outcome: Hashable, Sendable {
     case dismiss
+    /// Dismisses, and counts these Results of the same Plugin as picked, so they rank higher next
+    /// time (such as a Rex tab the Action just opened).
+    case dismissRemembering([String])
     case stayOpen
     case enterScope(ScopeTarget)
 }

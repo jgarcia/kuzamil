@@ -72,8 +72,20 @@ public final class RexPlugin: Plugin {
             subtitle: ([session.label] + (cwd.map { [$0] } ?? [])).joined(separator: " · "),
             icon: .symbol(name: "terminal"),
             extraMatchFields: [session.label, tab.label] + (paneTitle.map { [$0] } ?? []),
+            badge: pane?.programStatus.flatMap(claudeBadge),
             actions: .available(primary: goToTab)
         )
+    }
+
+    /// Claude's state, as Claude Code reports it through program status (OSC 7501).
+    private static func claudeBadge(_ status: RexSnapshot.ProgramStatus) -> StateBadge? {
+        guard status.app == "claude-code" else { return nil }
+        switch status.state {
+        case "working": return StateBadge(label: "working", tone: .working)
+        case "blocked": return StateBadge(label: "blocked", tone: .blocked)
+        case "done": return StateBadge(label: "done", tone: .done)
+        default: return nil
+        }
     }
 
     private static func abbreviate(_ path: String, home: String?) -> String {

@@ -74,6 +74,32 @@ struct RexPluginTests {
         #expect(tab.subtitle == "twilight-lagoon · ~")
     }
 
+    @Test(arguments: [
+        ("working", StateBadge(label: "working", tone: .working)),
+        ("blocked", StateBadge(label: "blocked", tone: .blocked)),
+        ("done", StateBadge(label: "done", tone: .done)),
+    ])
+    func aTabRunningClaudeShowsItsStateFromProgramStatus(state: String, badge: StateBadge) async throws {
+        let rex = FakeRexRunner()
+        rex.answer(F.block(F.lagoon, F.claudeBlock, "program_status"), with: F.ok(F.claudeStatus(state)))
+
+        let results = await rootResults(RexPlugin(runner: rex), "a")
+
+        #expect(results.first { $0.id == F.claudeTab }?.badge == badge)
+    }
+
+    @Test func idleClaudeOtherProgramsAndPlainShellsShowNoBadge() async {
+        let rex = FakeRexRunner()
+        rex.answer(F.block(F.lagoon, F.claudeBlock, "program_status"), with: F.ok(F.claudeStatus("idle")))
+        rex.answer(F.block(F.api, F.apiBlock, "program_status"), with: F.ok(
+            #"{"records":[{"state":"working","app":"some-build-tool","updated_at":"2026-12-07T15:17:38-06:00"}]}"#
+        ))
+
+        let results = await rootResults(RexPlugin(runner: rex), "a")
+
+        #expect(results.allSatisfy { $0.badge == nil })
+    }
+
     @Test @MainActor func typingFiltersTheSnapshotLocallyWithoutRunningRexPerKeystroke() async throws {
         let rex = FakeRexRunner()
         let launcher = Launcher(registry: PluginRegistry([RexPlugin(runner: rex)]))

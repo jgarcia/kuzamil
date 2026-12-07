@@ -30,6 +30,18 @@ public final class Launcher {
         results.first { $0.id == selection }
     }
 
+    /// The modifier the user is holding, which picks the Action ↩ (or a click) runs.
+    public private(set) var heldModifier: Modifier?
+
+    /// Counts beeps: bumped each time the user asks for an Action that isn't there. The view
+    /// layer plays the system beep when it changes.
+    public private(set) var beeps = 0
+
+    /// What the selected row says ↩ would do with the held modifier. Nil with nothing selected.
+    public var actionHint: ActionHint? {
+        selectedResult?.result.actionHint(holding: heldModifier)
+    }
+
     /// The display name of the Plugin that contributed `result`, shown faintly on its row.
     public func pluginName(of result: LauncherResult) -> String? {
         plugins.first { $0.id == result.pluginID }?.displayName
@@ -126,12 +138,18 @@ public final class Launcher {
         }
     }
 
-    /// A click on a row: selects it and runs its primary Action. Informational rows ignore clicks.
-    public func click(_ id: LauncherResult.ID) {
+    /// The user pressed or released modifiers: `modifier` is the one now held (nil for none).
+    public func hold(_ modifier: Modifier?) {
+        heldModifier = modifier
+    }
+
+    /// A click on a row: selects it and runs its primary Action, or the Action of the `modifier`
+    /// held during the click. Informational rows ignore clicks.
+    public func click(_ id: LauncherResult.ID, modifier: Modifier? = nil) {
         guard isOpen, let clicked = results.first(where: { $0.id == id }), !clicked.result.isInformational else { return }
         selection = id
         selectionMoved = true
-        run(clicked, nil)
+        run(clicked, modifier)
     }
 
     private func runSelected(_ modifier: Modifier?) {
@@ -140,9 +158,11 @@ public final class Launcher {
     }
 
     private func run(_ selected: LauncherResult, _ modifier: Modifier?) {
-        guard let action = selected.result.action(for: modifier),
-              let plugin = plugins.first(where: { $0.id == selected.pluginID })
-        else { return }
+        guard let plugin = plugins.first(where: { $0.id == selected.pluginID }) else { return }
+        guard let action = selected.result.action(for: modifier) else {
+            beeps += 1
+            return
+        }
         let summon = summonCount
         Task { [weak self] in
             let outcome = await plugin.perform(selected.result, action: action)

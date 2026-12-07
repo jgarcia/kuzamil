@@ -8,18 +8,21 @@ final class FakePlugin: Plugin, @unchecked Sendable {
     let description = "A fake Plugin"
     let canBeTurnedOff = true
     let answersAtRoot: Bool
+    let commands: [Command]
 
     private let lock = NSLock()
     private var _respond: @Sendable (Query, AsyncStream<ResultBatch>.Continuation) -> Void
     private var _outcome: Outcome = .dismiss
     private var _performDelay: Duration = .zero
     private var _performed: [(resultID: String, actionID: String)] = []
+    private var _ran: [String] = []
     private var _events: [String] = []
     private var _terminatedQueries: [String] = []
 
     /// Answers every query with one batch of `results`.
-    init(id: String = "fake", answersAtRoot: Bool = true, results: [Result] = []) {
+    init(id: String = "fake", answersAtRoot: Bool = true, results: [Result] = [], commands: [Command] = []) {
         self.id = id
+        self.commands = commands
         self.displayName = id.capitalized
         self.answersAtRoot = answersAtRoot
         _respond = { _, c in
@@ -72,6 +75,18 @@ final class FakePlugin: Plugin, @unchecked Sendable {
         try? await Task.sleep(for: delay)
         return outcome
     }
+
+    /// Ids of the Commands this Plugin was asked to run, in order.
+    var ran: [String] { lock.withLock { _ran } }
+
+    func run(_ command: Command) async -> Outcome {
+        lock.withLock { _ran.append(command.id) }
+        return outcome
+    }
+}
+
+func command(_ id: String, _ name: String, kind: Command.Kind = .runsAtOnce) -> Command {
+    Command(id: id, name: name, icon: .symbol(name: "gear"), kind: kind)
 }
 
 /// A Result with a primary "open" Action.

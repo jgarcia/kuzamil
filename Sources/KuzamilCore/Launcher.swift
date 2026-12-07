@@ -1,0 +1,186 @@
+import Foundation
+import Observation
+
+/// A Result as the Launcher shows it: tagged with the Plugin that contributed it.
+public struct LauncherResult: Hashable, Sendable, Identifiable {
+    public var pluginID: String
+    public var result: Result
+
+    public struct ID: Hashable, Sendable {
+        public var pluginID: String
+        public var resultID: String
+    }
+
+    public var id: ID { ID(pluginID: pluginID, resultID: result.id) }
+}
+
+/// The headless Launcher engine. The view layer renders its state and feeds it events; it knows
+/// nothing about windows, SwiftUI or AppKit.
+@MainActor
+@Observable
+public final class Launcher {
+    public private(set) var isOpen = false
+    public private(set) var query = ""
+    /// The ranked Results for the current query.
+    public private(set) var results: [LauncherResult] = []
+    /// The selected Result, if any. Never an informational Result.
+    public private(set) var selection: LauncherResult.ID?
+
+    public var selectedResult: LauncherResult? {
+        results.first { $0.id == selection }
+    }
+
+    /// The keys the Launcher handles.
+    public enum Key: Hashable, Sendable {
+        case up
+        case down
+        /// ↩, with the modifier held (if any) choosing a secondary Action.
+        case enter(Modifier? = nil)
+        case escape
+    }
+
+    @ObservationIgnored private let registry: PluginRegistry
+    @ObservationIgnored private var plugins: [any Plugin] = []
+    /// Each Plugin's latest batch for the current query.
+    @ObservationIgnored private var batches: [String: ResultBatch] = [:]
+    @ObservationIgnored private var queryTasks: [Task<Void, Never>] = []
+    /// Whether the user moved the selection since the query last changed.
+    @ObservationIgnored private var selectionMoved = false
+    @ObservationIgnored private var hooks: Task<Void, Never>?
+    /// Counts summons, so an Action still running from an earlier one can't act on this one.
+    @ObservationIgnored private var summonCount = 0
+
+    public init(registry: PluginRegistry) {
+        self.registry = registry
+    }
+
+    /// Opens the Launcher with an empty query. Settings (which Plugins are on) are re-read here.
+    public func summon() {
+        guard !isOpen else { return }
+        plugins = registry.turnedOnPlugins()
+        summonCount += 1
+        isOpen = true
+        query = ""
+        clearResults()
+        runHooks { await $0.summoned() }
+    }
+
+    public func dismiss() {
+        guard isOpen else { return }
+        isOpen = false
+        query = ""
+        clearResults()
+        runHooks { await $0.dismissed() }
+    }
+
+    /// Calls `hook` on every turned-on Plugin, after any earlier hooks have finished, so a Plugin always
+    /// sees summoned and dismissed in order.
+    private func runHooks(_ hook: @escaping @Sendable (any Plugin) async -> Void) {
+        let previous = hooks
+        let plugins = plugins
+        hooks = Task {
+            await previous?.value
+            await withTaskGroup(of: Void.self) { group in
+                for plugin in plugins {
+                    group.addTask { await hook(plugin) }
+                }
+            }
+        }
+    }
+
+    /// What the summon hotkey does.
+    public func toggle() {
+        isOpen ? dismiss() : summon()
+    }
+
+    public func setQuery(_ text: String) {
+        guard isOpen, text != query else { return }
+        query = text
+        clearResults()
+        guard !text.isEmpty else { return } // an empty Root query shows nothing
+        let query = Query(text: text)
+        for plugin in plugins where plugin.answersAtRoot {
+            let stream = plugin.results(for: query)
+            let pluginID = plugin.id
+            queryTasks.append(Task { [weak self] in
+                for await batch in stream {
+                    guard !Task.isCancelled else { return }
+                    self?.receive(batch, from: pluginID)
+                }
+            })
+        }
+    }
+
+    public func handle(_ key: Key) {
+        guard isOpen else { return }
+        switch key {
+        case .up: moveSelection(by: -1)
+        case .down: moveSelection(by: 1)
+        case let .enter(modifier): runSelected(modifier)
+        case .escape: dismiss()
+        }
+    }
+
+    private func runSelected(_ modifier: Modifier?) {
+        guard let selected = selectedResult,
+              let action = selected.result.action(for: modifier),
+              let plugin = plugins.first(where: { $0.id == selected.pluginID })
+        else { return }
+        let summon = summonCount
+        Task { [weak self] in
+            let outcome = await plugin.perform(selected.result, action: action)
+            self?.apply(outcome, summon: summon)
+        }
+    }
+
+    private func apply(_ outcome: Outcome, summon: Int) {
+        guard isOpen, summon == summonCount else { return }
+        switch outcome {
+        case .dismiss: dismiss()
+        case .stayOpen: break
+        case .enterScope: break // Scopes come later.
+        }
+    }
+
+    private func moveSelection(by step: Int) {
+        let selectable = results.filter { !$0.result.isInformational }
+        guard !selectable.isEmpty else { return }
+        let count = selectable.count
+        let current = selectable.firstIndex { $0.id == selection } ?? (step > 0 ? -1 : count)
+        selection = selectable[((current + step) % count + count) % count].id
+        selectionMoved = true
+    }
+
+    private func receive(_ batch: ResultBatch, from pluginID: String) {
+        batches[pluginID] = batch
+        rank()
+    }
+
+    private func rank() {
+        results = plugins.flatMap { plugin in
+            (batches[plugin.id]?.results ?? [])
+                .filter { matches($0, query) }
+                .map { LauncherResult(pluginID: plugin.id, result: $0) }
+        }
+        // Keep a selection the user moved to while it's still there; otherwise follow the top.
+        if !(selectionMoved && selectedResult != nil) {
+            selection = results.first { !$0.result.isInformational }?.id
+            selectionMoved = false
+        }
+    }
+
+    /// A simple case-insensitive substring match on the title or an extra match field.
+    /// Ranking tiers come later.
+    private func matches(_ result: Result, _ query: String) -> Bool {
+        ([result.title] + result.extraMatchFields).contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    private func clearResults() {
+        queryTasks.forEach { $0.cancel() }
+        queryTasks = []
+        batches = [:]
+        results = []
+        selection = nil
+        selectionMoved = false
+    }
+}

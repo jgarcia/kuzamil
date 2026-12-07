@@ -2,7 +2,8 @@
 enum MatchTier: Int, Comparable {
     case exact
     case prefix
-    /// The query starts at a word of the text.
+    /// The query starts at a word of the text, or is the start of the words' initials ("vsc" for
+    /// Visual Studio Code).
     case wordStart
     case substring
 
@@ -14,12 +15,17 @@ enum MatchTier: Int, Comparable {
         let query = Array(query.lowercased())
         guard !query.isEmpty, query.count <= text.count else { return nil }
         if text == query { self = .exact; return }
+        func isWordStart(_ i: Int) -> Bool {
+            let isWordCharacter = { (c: Character) in c.isLetter || c.isNumber }
+            return isWordCharacter(text[i]) && (i == 0 || !isWordCharacter(text[i - 1]))
+        }
         var best: MatchTier?
         for start in 0...(text.count - query.count) where text[start..<start + query.count].elementsEqual(query) {
             if start == 0 { self = .prefix; return }
-            let isWordStart = !(text[start - 1].isLetter || text[start - 1].isNumber)
-            best = min(best ?? .substring, isWordStart ? .wordStart : .substring)
+            best = min(best ?? .substring, isWordStart(start) ? .wordStart : .substring)
         }
+        let initials = text.indices.filter(isWordStart).map { text[$0] }
+        if initials.starts(with: query) { best = .wordStart }
         guard let best else { return nil }
         self = best
     }

@@ -55,4 +55,26 @@ struct RankingTests {
 
         #expect(shown == ["Notes", "Noteapp", "Notebook", "Notes Pro"])
     }
+
+    @Test func initialsAndWordStartsMatchAtTheWordStartTier() async throws {
+        let shown = try await titles(for: "vsc", from: [
+            result("substring", "dvscan"),
+            result("initials", "Visual Studio Code"),
+            result("prefix", "vscode-helper"),
+        ])
+        let report = try await titles(for: "rep", from: [result("report", "q3-report"), result("other", "Preview")])
+
+        #expect(shown == ["vscode-helper", "Visual Studio Code", "dvscan"])
+        #expect(report == ["q3-report"])
+    }
+
+    @Test func scatteredMatchesAreDropped() async throws {
+        let plugin = FakePlugin(results: [result("safari", "Safari"), result("vscode", "Visual Studio Code"), result("marker", "sfri")])
+
+        let shown = try await titles(for: "sfri", from: [plugin])
+        let initials = try await titles(for: "vsd", from: [plugin, FakePlugin(id: "marker", results: [result("vsd", "vsd")])])
+
+        #expect(shown == ["sfri"])
+        #expect(initials == ["vsd"])
+    }
 }

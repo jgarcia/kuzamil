@@ -7,6 +7,14 @@ struct RexSnapshot: Sendable {
         var id: String
         var label: String
         var tabs: [Tab]
+        /// The tab Rex shows when the session is selected.
+        var activeTabID: String? = nil
+        /// Whether a Rex app is attached to the session.
+        var isShownInApp = false
+
+        var activeTab: Tab? {
+            tabs.first { $0.id == activeTabID } ?? tabs.first
+        }
     }
 
     struct Tab: Sendable {
@@ -30,6 +38,11 @@ struct RexSnapshot: Sendable {
     }
 
     var sessions: [Session]
+
+    /// The session the user is presumably looking at: the first one a Rex app is attached to, else the first.
+    var currentSession: Session? {
+        sessions.first(where: \.isShownInApp) ?? sessions.first
+    }
 
     /// Runs the snapshot calls: `ls`, then `session inspect` per session, then `process`, `title` and
     /// `program_status` per tab's focused pane, each stage in parallel.
@@ -69,7 +82,13 @@ struct RexSnapshot: Sendable {
             for try await tab in group { loaded.append(tab) }
             return loaded.sorted { $0.0 < $1.0 }.map(\.1)
         }
-        return Session(id: entry.session_id, label: inspected.label ?? entry.label ?? "", tabs: tabs)
+        return Session(
+            id: entry.session_id,
+            label: inspected.label ?? entry.label ?? "",
+            tabs: tabs,
+            activeTabID: inspected.active_window_id,
+            isShownInApp: (inspected.clients ?? []).contains { $0.info?.kind == "app" }
+        )
     }
 
     private static func loadPane(_ block: String, session: String, using runner: any RexRunner) async throws -> Pane {
@@ -117,8 +136,18 @@ private struct InspectJSON: Decodable {
         var focused_block_id: String?
     }
 
+    struct Client: Decodable {
+        struct Info: Decodable {
+            var kind: String?
+        }
+
+        var info: Info?
+    }
+
     var label: String?
+    var active_window_id: String?
     var windows: [Window]
+    var clients: [Client]?
 }
 
 private struct ProcessJSON: Decodable {

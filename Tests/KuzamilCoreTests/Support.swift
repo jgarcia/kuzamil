@@ -106,3 +106,20 @@ func eventually(
 func settle() async throws {
     try await Task.sleep(for: .milliseconds(50))
 }
+
+extension FakePlugin {
+    /// Answers every query with `batches`, each sent after its delay (counted from the previous batch),
+    /// then finishes, or never finishes if `finishes` is false.
+    func streams(_ batches: [(after: Duration, results: [Result])], finishes: Bool = true) {
+        respond { _, c in
+            // Yielding after the Launcher cancels the stream is harmless: it's dropped, like a real late batch.
+            Task {
+                for batch in batches {
+                    try await Task.sleep(for: batch.after)
+                    c.yield(ResultBatch(batch.results))
+                }
+                if finishes { c.finish() }
+            }
+        }
+    }
+}

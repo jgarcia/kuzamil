@@ -33,7 +33,7 @@ enum MatchTier: Int, Comparable {
     }
 }
 
-private extension String {
+extension String {
     /// The string with case and accents removed, for matching ("Café" becomes "cafe").
     var folded: String { folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
 }
@@ -49,13 +49,17 @@ private func score(_ result: Result, for query: String) -> Int? {
 /// The most Results the Launcher shows.
 let maxResults = 30
 
-/// Orders the Results that match `query`, dropping the rest: by tier, then shorter title, then
-/// alphabetically. Keeps the best `maxResults`.
-func rank(_ results: [LauncherResult], for query: String) -> [LauncherResult] {
-    results
+/// Orders the Results that match `query`, dropping the rest: the Result last picked for the query
+/// first (if it still matches), then by tier, then shorter title, then alphabetically. Keeps the best
+/// `maxResults`.
+@MainActor
+func rank(_ results: [LauncherResult], for query: String, history: PickHistory) -> [LauncherResult] {
+    let lastPick = history.lastPick(for: query)
+    return results
         .compactMap { result in score(result.result, for: query).map { (result: result, score: $0) } }
         .sorted { a, b in
             let (x, y) = (a.result.result.title, b.result.result.title)
+            if (a.result.id == lastPick) != (b.result.id == lastPick) { return a.result.id == lastPick }
             if a.score != b.score { return a.score < b.score }
             if x.count != y.count { return x.count < y.count }
             if x.folded != y.folded { return x.folded < y.folded }

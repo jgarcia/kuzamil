@@ -111,6 +111,7 @@ public final class Launcher {
     }
 
     @ObservationIgnored private let registry: PluginRegistry
+    @ObservationIgnored private let history: PickHistory
     @ObservationIgnored private var plugins: [any Plugin] = []
     /// Each Plugin's latest batch for the current query.
     @ObservationIgnored private var batches: [String: ResultBatch] = [:]
@@ -130,8 +131,10 @@ public final class Launcher {
         var selection: LauncherResult.ID?
     }
 
-    public init(registry: PluginRegistry) {
+    /// - Parameter history: what the Launcher learns picks into; in memory only unless given.
+    public init(registry: PluginRegistry, history: PickHistory = PickHistory()) {
         self.registry = registry
+        self.history = history
     }
 
     /// Opens the Launcher with an empty query. Settings (which Plugins are on) are re-read here.
@@ -299,6 +302,7 @@ public final class Launcher {
             beeps += 1
             return
         }
+        history.record(selected.id, for: query)
         let summon = summonCount
         Task { [weak self] in
             let outcome: Outcome = switch selected.command {
@@ -338,12 +342,12 @@ public final class Launcher {
             // Only the Scope's Plugin answers, and an empty query keeps the Plugin's own order.
             let answered = (batches[scope.target.pluginID]?.results ?? [])
                 .map { LauncherResult(pluginID: scope.target.pluginID, result: $0) }
-            results = query.isEmpty ? Array(answered.prefix(maxResults)) : KuzamilCore.rank(answered, for: query)
+            results = query.isEmpty ? Array(answered.prefix(maxResults)) : KuzamilCore.rank(answered, for: query, history: history)
         } else {
             results = KuzamilCore.rank(plugins.flatMap { plugin in
                 plugin.commands.map { LauncherResult(pluginID: plugin.id, command: $0) }
                     + (batches[plugin.id]?.results ?? []).map { LauncherResult(pluginID: plugin.id, result: $0) }
-            }, for: query)
+            }, for: query, history: history)
         }
         // Keep a selection the user moved to while it's still there; otherwise follow the top.
         if !(selectionMoved && selectedResult != nil) {

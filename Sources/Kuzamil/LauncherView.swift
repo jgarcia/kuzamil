@@ -77,12 +77,38 @@ private struct ResultRow: View {
                 }
             }
             Spacer()
+            if let badge = item.result.badge {
+                BadgeLabel(badge: badge)
+            }
         }
         .padding(.horizontal, 12)
         .frame(height: LauncherView.rowHeight)
         .background(isSelected ? Color.white.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .padding(.horizontal, 6)
         .opacity(item.result.isInformational ? 0.7 : 1)
+    }
+}
+
+/// A small coloured label, such as Claude's state on a Rex tab.
+private struct BadgeLabel: View {
+    let badge: StateBadge
+
+    var body: some View {
+        Text(badge.label)
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .foregroundStyle(color)
+            .background(color.opacity(0.18), in: Capsule())
+    }
+
+    private var color: Color {
+        switch badge.tone {
+        case .working: .orange
+        case .blocked: .yellow
+        case .done: .green
+        case .neutral: .secondary
+        }
     }
 }
 

@@ -56,9 +56,34 @@ struct PickHistoryTests {
         try await pick("Notepad", for: "n", in: launcher)
         #expect(try await titles(for: "note", in: launcher) == ["Notepad", "Notes", "Notebook"])
 
-        // The longest stored query that "note" extends wins.
+        // The longest stored query that "note" extends wins (and Notepad, picked once, beats Notes).
         try await pick("Notebook", for: "no", in: launcher)
-        #expect(try await titles(for: "note", in: launcher) == ["Notebook", "Notes", "Notepad"])
+        #expect(try await titles(for: "note", in: launcher) == ["Notebook", "Notepad", "Notes"])
         #expect(try await titles(for: "n", in: launcher).first == "Notepad")
+    }
+
+    var notes: FakePlugin {
+        FakePlugin(results: [result("notes", "Notes"), result("pad", "Notepad"), result("book", "Notebook"), result("bank", "Banknote")])
+    }
+
+    @Test func resultsPickedMoreOftenRankHigherWithinTheirTierButNotAboveABetterTier() async throws {
+        let launcher = Launcher(registry: PluginRegistry([notes]), history: makeHistory())
+        // Picked under their full names, so no last pick applies to "note".
+        for _ in 1...3 { try await pick("Banknote", for: "banknote", in: launcher) }
+        try await pick("Notebook", for: "notebook", in: launcher)
+
+        #expect(try await titles(for: "note", in: launcher) == ["Notebook", "Notes", "Notepad", "Banknote"])
+    }
+
+    /// Three picks of Notepad, then one of Notebook `daysLater`. Three picks halve to fewer than one
+    /// after two half-lives (~28 days).
+    @Test(arguments: [(10.0, "Notepad"), (30.0, "Notebook")])
+    func picksFadeWithAHalfLifeOfAboutTwoWeeks(daysLater: Double, first: String) async throws {
+        let launcher = Launcher(registry: PluginRegistry([notes]), history: makeHistory())
+        for _ in 1...3 { try await pick("Notepad", for: "notepad", in: launcher) }
+        clock.advance(days: daysLater)
+        try await pick("Notebook", for: "notebook", in: launcher)
+
+        #expect(try await titles(for: "note", in: launcher).first == first)
     }
 }

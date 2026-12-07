@@ -50,17 +50,20 @@ private func score(_ result: Result, for query: String) -> Int? {
 let maxResults = 30
 
 /// Orders the Results that match `query`, dropping the rest: the Result last picked for the query
-/// first (if it still matches), then by tier, then shorter title, then alphabetically. Keeps the best
+/// first (if it still matches), then by tier, then frecency, then shorter title, then alphabetically. Keeps the best
 /// `maxResults`.
 @MainActor
 func rank(_ results: [LauncherResult], for query: String, history: PickHistory) -> [LauncherResult] {
     let lastPick = history.lastPick(for: query)
     return results
-        .compactMap { result in score(result.result, for: query).map { (result: result, score: $0) } }
+        .compactMap { result in
+            score(result.result, for: query).map { (result: result, score: $0, frecency: history.frecency(of: result.id)) }
+        }
         .sorted { a, b in
             let (x, y) = (a.result.result.title, b.result.result.title)
             if (a.result.id == lastPick) != (b.result.id == lastPick) { return a.result.id == lastPick }
             if a.score != b.score { return a.score < b.score }
+            if a.frecency != b.frecency { return a.frecency > b.frecency }
             if x.count != y.count { return x.count < y.count }
             if x.folded != y.folded { return x.folded < y.folded }
             return x < y

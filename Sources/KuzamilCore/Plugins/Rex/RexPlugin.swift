@@ -61,9 +61,16 @@ public final class RexPlugin: Plugin {
         switch action.id {
         case Self.goToSession.id:
             return await goTo(result)
+        case Self.runInRexHere.id:
+            guard let target = await state.target(of: result.id) else { return .stayOpen }
+            var parameters = [Self.sessionParameter: target.session]
+            parameters[Self.tabParameter] = target.tab
+            return .enterScope(ScopeTarget(
+                pluginID: id, commandID: Self.runInRex.id, parameters: parameters, parameterText: result.title
+            ))
         case Self.runHere.id:
             guard let request = await state.request(for: Self.pickedRunID) else { return .stayOpen }
-            return await openTab(in: result.id, cwd: request.cwd, Self.shell(request.command))
+            return await openTab(in: result.id, tab: nil, cwd: request.cwd, Self.shell(request.command))
         default:
             guard let request = await state.request(for: result.id) else { return .stayOpen }
             return await run(request, action: action)
@@ -98,7 +105,7 @@ public final class RexPlugin: Plugin {
 
     private static let runInRex = Command(
         id: "run-in-rex", name: "Run in Rex", icon: .symbol(name: "apple.terminal"),
-        placeholder: "Type a command…", parameters: [cwdParameter], kind: .entersScope
+        placeholder: "Type a command…", parameters: [cwdParameter, sessionParameter, tabParameter], kind: .entersScope
     )
     private static let askClaude = Command(
         id: "ask-claude", name: "Ask Claude", icon: .symbol(name: "sparkles"),
@@ -111,6 +118,10 @@ public final class RexPlugin: Plugin {
         appearsAtRoot: false, kind: .entersScope
     )
     private static let cwdParameter = "cwd"
+    /// The session Run in Rex runs in, instead of the current one.
+    private static let sessionParameter = "session"
+    /// The tab of `session` whose focused pane Run in Rex works from, instead of the session's active tab.
+    private static let tabParameter = "tab"
     private static let commandParameter = "command"
 
     private static let runInNewTab = Action(id: "run-tab", label: "Run in New Tab")
@@ -128,6 +139,10 @@ public final class RexPlugin: Plugin {
     struct Request: Sendable {
         var command: String
         var cwd: String?
+        /// Where it runs: this session (else the current one), working from this tab's focused pane
+        /// (else the session's active tab's).
+        var session: String?
+        var tab: String?
     }
 
     private static func results(in scope: ScopeTarget, text: String, snapshot: RexSnapshot?, state: State) async -> [Result] {
@@ -136,7 +151,10 @@ public final class RexPlugin: Plugin {
         switch scope.commandID {
         case runInRex.id:
             guard !text.isEmpty else { return [] }
-            await state.setRequest(Request(command: text, cwd: cwd), for: runID)
+            let request = Request(
+                command: text, cwd: cwd, session: scope.parameters[sessionParameter], tab: scope.parameters[tabParameter]
+            )
+            await state.setRequest(request, for: runID)
             return [Result(
                 id: runID,
                 title: "Run `\(text)`",
@@ -167,16 +185,16 @@ public final class RexPlugin: Plugin {
     private func run(_ request: Request, action: Action) async -> Outcome {
         switch action.id {
         case Self.runInNewTab.id:
-            return await openTab(in: nil, cwd: request.cwd, Self.shell(request.command))
+            return await openTab(in: request.session, tab: request.tab, cwd: request.cwd, Self.shell(request.command))
         case Self.runInSplit.id:
-            return await split(request.command, cwd: request.cwd)
+            return await split(request.command, cwd: request.cwd, session: request.session, tab: request.tab)
         case Self.runInSession.id:
             var parameters = [Self.commandParameter: request.command]
             parameters[Self.cwdParameter] = request.cwd
             return .enterScope(ScopeTarget(pluginID: id, commandID: Self.pickSession.id, parameters: parameters))
         case Self.askInNewTab.id:
             // Rex's `--interactive` reads ~/.zshrc, so `claude` is found where the user's terminals find it.
-            return await openTab(in: nil, cwd: nil, ["--interactive", "--json", "--", "claude", request.command])
+            return await openTab(in: nil, tab: nil, cwd: nil, ["--interactive", "--json", "--", "claude", request.command])
         default:
             return .stayOpen
         }
@@ -189,13 +207,11 @@ public final class RexPlugin: Plugin {
     }
 
     /// Runs `rex run` (which opens a focused tab) in `sessionID`, or the current session, working in
-    /// `cwd`, else the session's focused pane's cwd, else the home folder. Then shows the session in Rex,
-    /// fronts Rex, and remembers the new tab and its session as picked.
-    private func openTab(in sessionID: String?, cwd: String?, _ tail: [String]) async -> Outcome {
-        guard let snapshot = await state.snapshot(using: runner),
-              let session = sessionID.map({ id in snapshot.sessions.first { $0.id == id } }) ?? snapshot.currentSession
-        else { return .stayOpen }
-        let cwd = cwd ?? session.activeTab?.focusedPane?.cwd ?? homeFolder
+    /// `cwd`, else the focused pane's cwd of `tabID` (or the session's active tab), else the home folder.
+    /// Then shows the session in Rex, fronts Rex, and remembers the new tab and its session as picked.
+    private func openTab(in sessionID: String?, tab tabID: String?, cwd: String?, _ tail: [String]) async -> Outcome {
+        guard let (session, tab) = await target(session: sessionID, tab: tabID) else { return .stayOpen }
+        let cwd = cwd ?? tab?.focusedPane?.cwd ?? homeFolder
         do {
             let output = try await runner.run(["run", "-s", session.id, "-c", cwd] + tail)
             guard output.exitCode == 0 else { return .stayOpen }
@@ -208,10 +224,11 @@ public final class RexPlugin: Plugin {
         }
     }
 
-    /// Splits the current session's focused pane to the right and runs `command` there.
-    private func split(_ command: String, cwd: String?) async -> Outcome {
-        guard let session = await state.snapshot(using: runner)?.currentSession else { return .stayOpen }
-        let pane = session.activeTab?.focusedPane
+    /// Splits the focused pane of `tabID` (or the active tab of `sessionID`, or of the current session)
+    /// to the right and runs `command` there.
+    private func split(_ command: String, cwd: String?, session sessionID: String?, tab tabID: String?) async -> Outcome {
+        guard let (session, tab) = await target(session: sessionID, tab: tabID) else { return .stayOpen }
+        let pane = tab?.focusedPane
         let cwd = cwd ?? pane?.cwd ?? homeFolder
         let anchor = pane.map { ["-b", $0.id] } ?? []
         do {
@@ -227,6 +244,14 @@ public final class RexPlugin: Plugin {
         return .dismiss
     }
 
+    /// The session `sessionID` (else the current one) and its tab `tabID` (else its active tab), from the snapshot.
+    private func target(session sessionID: String?, tab tabID: String?) async -> (RexSnapshot.Session, RexSnapshot.Tab?)? {
+        guard let snapshot = await state.snapshot(using: runner),
+              let session = sessionID.map({ id in snapshot.sessions.first { $0.id == id } }) ?? snapshot.currentSession
+        else { return nil }
+        return (session, tabID.flatMap { id in session.tabs.first { $0.id == id } } ?? session.activeTab)
+    }
+
     /// What `rex run --json` prints, as far as Kuzamil reads it.
     private struct RunJSON: Decodable {
         var window_id: String?
@@ -236,6 +261,7 @@ public final class RexPlugin: Plugin {
 
     private static let goToSession = Action(id: "go-to", label: "Go to Session")
     private static let goToTab = Action(id: "go-to", label: "Go to Tab")
+    private static let runInRexHere = Action(id: "run-in-rex-here", label: "Run in Rex…")
 
     /// Every session followed by its tabs; the Launcher does the matching. Panes stay out of the Root.
     private static func results(from snapshot: RexSnapshot?, remoteControlOff: Bool) -> [Result] {
@@ -269,7 +295,7 @@ public final class RexPlugin: Plugin {
             title: session.label,
             subtitle: "Rex session · \(count) \(count == 1 ? "tab" : "tabs")",
             icon: .symbol(name: "rectangle.stack"),
-            actions: .available(primary: goToSession)
+            actions: .available(primary: goToSession, secondary: [.option: runInRexHere])
         )
     }
 
@@ -284,7 +310,7 @@ public final class RexPlugin: Plugin {
             icon: .symbol(name: "terminal"),
             extraMatchFields: [session.label, tab.label] + (paneTitle.map { [$0] } ?? []),
             badge: pane?.programStatus.flatMap(claudeBadge),
-            actions: .available(primary: goToTab)
+            actions: .available(primary: goToTab, secondary: [.option: runInRexHere])
         )
     }
 

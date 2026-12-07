@@ -45,13 +45,13 @@ struct RexCommandTests {
 
     // MARK: Commands
 
-    @Test func declaresRunInRexWithAWorkingDirectoryParameterAndAskClaudeBothEnteringScopes() {
+    @Test func declaresRunInRexWithWorkingDirectorySessionAndTabParametersAndAskClaudeBothEnteringScopes() {
         let commands = makePlugin(FakeRexRunner()).commands.filter(\.appearsAtRoot)
 
         #expect(commands.map(\.name) == ["Run in Rex", "Ask Claude"])
         #expect(commands.map(\.id) == ["run-in-rex", "ask-claude"])
         #expect(commands.allSatisfy { $0.kind == .entersScope })
-        #expect(commands[0].parameters == ["cwd"])
+        #expect(commands[0].parameters == ["cwd", "session", "tab"])
     }
 
     // MARK: Run in Rex
@@ -96,6 +96,54 @@ struct RexCommandTests {
         let (_, calls) = try await pick("ls", in: scope, plugin: makePlugin(rex), rex: rex)
 
         #expect(calls.first == run)
+    }
+
+    @Test func targetingASessionRunsInANewTabThereInItsActiveTabsFocusedPanesCwd() async throws {
+        let rex = FakeRexRunner()
+        let run = ["run", "-s", F.api, "-c", "/tmp/api"] + Self.shell("npm test")
+        rex.answer(run, with: F.ok(F.ranInNewTab))
+        rex.answer(Self.select(F.api), with: F.ok(""))
+        let scope = ScopeTarget(pluginID: "rex", commandID: "run-in-rex", parameters: ["session": F.api])
+
+        let (outcome, calls) = try await pick("npm test", in: scope, plugin: makePlugin(rex), rex: rex)
+
+        #expect(calls == [run, Self.select(F.api)])
+        #expect(outcome == .dismissRemembering([F.newTab, F.api]))
+    }
+
+    @Test func targetingATabRunsInANewTabOfItsSessionInThatTabsFocusedPanesCwd() async throws {
+        let rex = FakeRexRunner()
+        let run = ["run", "-s", F.lagoon, "-c", "/Users/me"] + Self.shell("ls")
+        rex.answer(run, with: F.ok(F.ranInNewTab))
+        let scope = ScopeTarget(pluginID: "rex", commandID: "run-in-rex", parameters: ["session": F.lagoon, "tab": F.shellTab])
+
+        let (_, calls) = try await pick("ls", in: scope, plugin: makePlugin(rex), rex: rex)
+
+        #expect(calls.first == run)
+    }
+
+    @Test func commandReturnTargetingATabSplitsThatTabsFocusedPane() async throws {
+        let rex = FakeRexRunner()
+        let split = ["split", "-s", F.lagoon, "-b", F.shellBlock, "--split=right", "-c", "/Users/me"] + Self.shell("ls")
+        rex.answer(split, with: F.ok(F.split))
+        rex.answer(Self.select(F.lagoon), with: F.ok(""))
+        let scope = ScopeTarget(pluginID: "rex", commandID: "run-in-rex", parameters: ["session": F.lagoon, "tab": F.shellTab])
+
+        let (outcome, calls) = try await pick("ls", in: scope, modifier: .command, plugin: makePlugin(rex), rex: rex)
+
+        #expect(calls == [split, Self.select(F.lagoon)])
+        #expect(outcome == .dismiss)
+    }
+
+    @Test func commandReturnTargetingASessionSplitsItsActiveTabsFocusedPane() async throws {
+        let rex = FakeRexRunner()
+        let split = ["split", "-s", F.api, "-b", F.apiBlock, "--split=right", "-c", "/tmp/api"] + Self.shell("ls")
+        rex.answer(split, with: F.ok(F.split))
+
+        let scope = ScopeTarget(pluginID: "rex", commandID: "run-in-rex", parameters: ["session": F.api])
+        let (_, calls) = try await pick("ls", in: scope, modifier: .command, plugin: makePlugin(rex), rex: rex)
+
+        #expect(calls.first == split)
     }
 
     @Test func withoutAForegroundCwdTheCommandRunsInTheHomeFolder() async throws {

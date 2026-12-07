@@ -8,7 +8,7 @@ public final class RexPlugin: Plugin {
     public let description = "Jump to Rex sessions and tabs"
     public let answersAtRoot = true
 
-    public let commands = [runInRex, askClaude, pickSession, tabsOfSession]
+    public let commands = [runInRex, askClaude, pickSession, tabsOfSession, panesOfTab]
 
     private let runner: any RexRunner
     private let homeFolder: String
@@ -45,7 +45,7 @@ public final class RexPlugin: Plugin {
                 let snapshot = await state.snapshot(using: runner)
                 let results: [Result]
                 if let scope = query.scope {
-                    results = await Self.results(in: scope, text: query.text, snapshot: snapshot, state: state)
+                    results = await Self.results(in: scope, text: query.text, snapshot: snapshot, state: state, runner: runner)
                 } else {
                     let remoteControlOff = await state.remoteControlOff
                     results = Self.results(from: snapshot, remoteControlOff: remoteControlOff)
@@ -61,6 +61,12 @@ public final class RexPlugin: Plugin {
         switch action.id {
         case Self.goToSession.id:
             return await goTo(result)
+        case Self.showPanes.id:
+            guard let target = await state.target(of: result.id), let tab = target.tab else { return .stayOpen }
+            return .enterScope(ScopeTarget(
+                pluginID: id, commandID: Self.panesOfTab.id,
+                parameters: [Self.sessionParameter: target.session, Self.tabParameter: tab], parameterText: result.title
+            ))
         case Self.showTabs.id:
             return .enterScope(ScopeTarget(
                 pluginID: id, commandID: Self.tabsOfSession.id, parameters: [Self.sessionParameter: result.id],
@@ -88,8 +94,8 @@ public final class RexPlugin: Plugin {
         guard let target = await state.target(of: result.id) else { return .stayOpen }
         do {
             guard try await select(target.session) else { return .stayOpen }
-            if let tab = target.tab {
-                _ = try await runner.run(["focus", "-s", target.session, tab])
+            if let focus = target.pane ?? target.tab {
+                _ = try await runner.run(["focus", "-s", target.session, focus])
             }
         } catch {
             return .stayOpen
@@ -150,7 +156,9 @@ public final class RexPlugin: Plugin {
         var tab: String?
     }
 
-    private static func results(in scope: ScopeTarget, text: String, snapshot: RexSnapshot?, state: State) async -> [Result] {
+    private static func results(
+        in scope: ScopeTarget, text: String, snapshot: RexSnapshot?, state: State, runner: any RexRunner
+    ) async -> [Result] {
         guard let snapshot else { return [notFoundResult] }
         let cwd = scope.parameters[cwdParameter]
         switch scope.commandID {
@@ -181,6 +189,15 @@ public final class RexPlugin: Plugin {
         case tabsOfSession.id:
             guard let session = snapshot.sessions.first(where: { $0.id == scope.parameters[sessionParameter] }) else { return [] }
             return session.tabs.map { tabResult($0, in: session) }
+        case panesOfTab.id:
+            guard let session = snapshot.sessions.first(where: { $0.id == scope.parameters[sessionParameter] }),
+                  let tab = session.tabs.first(where: { $0.id == scope.parameters[tabParameter] })
+            else { return [] }
+            guard let panes = try? await RexSnapshot.loadPanes(of: tab, session: session.id, using: runner) else {
+                return [notFoundResult]
+            }
+            await state.setPanes(panes.map(\.id), of: session.id)
+            return zip(tab.panes, panes).map { ref, pane in paneResult(pane, label: ref.label) }
         case askClaude.id:
             guard !text.isEmpty else { return [] }
             await state.setRequest(Request(command: text, cwd: nil), for: askID)
@@ -272,10 +289,18 @@ public final class RexPlugin: Plugin {
         id: "tabs", name: "Tabs", icon: .symbol(name: "rectangle.stack"), placeholder: "Search tabs…",
         parameters: [sessionParameter], appearsAtRoot: false, kind: .entersScope
     )
+    /// A tab's ⌘↩: a Scope listing its panes.
+    private static let panesOfTab = Command(
+        id: "panes", name: "Panes", icon: .symbol(name: "rectangle.split.2x1"), placeholder: "Search panes…",
+        parameters: [sessionParameter, tabParameter], appearsAtRoot: false, kind: .entersScope
+    )
 
     private static let goToSession = Action(id: "go-to", label: "Go to Session")
     private static let goToTab = Action(id: "go-to", label: "Go to Tab")
     private static let showTabs = Action(id: "show-tabs", label: "Show Tabs")
+    private static let showPanes = Action(id: "show-panes", label: "Show Panes")
+    /// Shares ↩'s id on sessions and tabs: it selects the pane's session and focuses the pane.
+    private static let focusPane = Action(id: "go-to", label: "Focus Pane")
     private static let runInRexHere = Action(id: "run-in-rex-here", label: "Run in Rex…")
 
     /// Every session followed by its tabs; the Launcher does the matching. Panes stay out of the Root.
@@ -325,7 +350,17 @@ public final class RexPlugin: Plugin {
             icon: .symbol(name: "terminal"),
             extraMatchFields: [session.label, tab.label] + (paneTitle.map { [$0] } ?? []),
             badge: pane?.programStatus.flatMap(claudeBadge),
-            actions: .available(primary: goToTab, secondary: [.option: runInRexHere])
+            actions: .available(primary: goToTab, secondary: [.command: showPanes, .option: runInRexHere])
+        )
+    }
+
+    private static func paneResult(_ pane: RexSnapshot.Pane, label: String) -> Result {
+        Result(
+            id: pane.id,
+            title: pane.title ?? label,
+            subtitle: pane.cwd.map { abbreviate($0, home: pane.home) },
+            icon: .symbol(name: "rectangle.split.2x1"),
+            actions: .available(primary: focusPane)
         )
     }
 
@@ -386,12 +421,21 @@ public final class RexPlugin: Plugin {
             requests[resultID]
         }
 
-        /// The session (and tab, for a tab) a Root Result stands for, from the latest snapshot.
-        func target(of resultID: String) async -> (session: String, tab: String?)? {
+        /// The panes last listed in a panes Scope, by session.
+        private var panes: [String: [String]] = [:]
+
+        func setPanes(_ paneIDs: [String], of session: String) {
+            panes[session] = paneIDs
+        }
+
+        /// The session (and tab, for a tab; and pane, for a pane) a session, tab or pane Result stands
+        /// for, from the latest snapshot.
+        func target(of resultID: String) async -> (session: String, tab: String?, pane: String?)? {
             guard let snapshot = await loading?.value else { return nil }
             for session in snapshot.sessions {
-                if session.id == resultID { return (session.id, nil) }
-                if let tab = session.tabs.first(where: { $0.id == resultID }) { return (session.id, tab.id) }
+                if session.id == resultID { return (session.id, nil, nil) }
+                if let tab = session.tabs.first(where: { $0.id == resultID }) { return (session.id, tab.id, nil) }
+                if panes[session.id]?.contains(resultID) == true { return (session.id, nil, resultID) }
             }
             return nil
         }

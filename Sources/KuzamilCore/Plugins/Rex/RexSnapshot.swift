@@ -21,6 +21,9 @@ struct RexSnapshot: Sendable {
         var id: String
         var label: String
         var focusedPane: Pane?
+        /// Every pane in the tab, in layout order, by block id and label. Only the focused pane's
+        /// details are loaded with the snapshot.
+        var panes: [(id: String, label: String)] = []
     }
 
     struct Pane: Sendable {
@@ -75,7 +78,8 @@ struct RexSnapshot: Sendable {
                     let pane = try await window.focused_block_id.asyncMap {
                         try await loadPane($0, session: entry.session_id, using: runner)
                     }
-                    return (index, Tab(id: window.window_id, label: window.label ?? "", focusedPane: pane))
+                    let panes = (window.layers ?? []).flatMap { $0.blocks ?? [] }.map { ($0.block_id, $0.label ?? "") }
+                    return (index, Tab(id: window.window_id, label: window.label ?? "", focusedPane: pane, panes: panes))
                 }
             }
             var loaded: [(Int, Tab)] = []
@@ -91,16 +95,34 @@ struct RexSnapshot: Sendable {
         )
     }
 
-    private static func loadPane(_ block: String, session: String, using runner: any RexRunner) async throws -> Pane {
+    /// Loads the title and working directory of every pane in `tab` (not their program status), in parallel.
+    static func loadPanes(of tab: Tab, session: String, using runner: any RexRunner) async throws(RexNotFound) -> [Pane] {
+        do {
+            return try await withThrowingTaskGroup(of: (Int, Pane).self) { group in
+                for (index, pane) in tab.panes.enumerated() {
+                    group.addTask { (index, try await loadPane(pane.id, session: session, withStatus: false, using: runner)) }
+                }
+                var loaded: [(Int, Pane)] = []
+                for try await pane in group { loaded.append(pane) }
+                return loaded.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+        } catch {
+            throw RexNotFound()
+        }
+    }
+
+    private static func loadPane(
+        _ block: String, session: String, withStatus: Bool = true, using runner: any RexRunner
+    ) async throws -> Pane {
         func call(_ method: String) async throws -> RexOutput {
             try await runner.run(["block", "call", "-s", session, "-b", block, method])
         }
         async let process = call("process")
         async let title = call("title")
-        async let status = call("program_status")
+        async let status = withStatus ? call("program_status") : nil
         let processJSON = decode(ProcessJSON.self, try await process)
         let titleJSON = decode(TitleJSON.self, try await title)
-        let records = decode(ProgramStatusJSON.self, try await status)?.records ?? []
+        let records = try await status.flatMap { decode(ProgramStatusJSON.self, $0) }?.records ?? []
         // The pane's own record has no id; the others are reported by its program's subagents.
         let own = records.first { $0.id == nil } ?? records.first
         return Pane(
@@ -134,6 +156,16 @@ private struct InspectJSON: Decodable {
         var window_id: String
         var label: String?
         var focused_block_id: String?
+        var layers: [Layer]?
+    }
+
+    struct Layer: Decodable, Sendable {
+        struct Block: Decodable, Sendable {
+            var block_id: String
+            var label: String?
+        }
+
+        var blocks: [Block]?
     }
 
     struct Client: Decodable {

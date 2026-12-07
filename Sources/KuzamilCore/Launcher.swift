@@ -346,8 +346,22 @@ public final class Launcher {
     private func receive(_ batch: ResultBatch, from pluginID: String) {
         // A Plugin may only order its own Results inside a Scope; at the Root they're ranked together.
         guard !batch.isPreOrdered || !scopes.isEmpty else { return }
+        var batch = batch
+        batch.results = batch.results.compactMap(withoutDeadEndHandoffs)
         batches[pluginID] = batch
         rank()
+    }
+
+    /// `result` without the Actions that hand off to a Plugin that's missing or turned off, or nil if
+    /// its primary Action is one of them (picking it would lead nowhere).
+    private func withoutDeadEndHandoffs(_ result: Result) -> Result? {
+        guard case let .available(primary, secondary) = result.actions else { return result }
+        let onIDs = Set(plugins.map(\.id))
+        func isOffered(_ action: Action) -> Bool { action.handsOffTo.map(onIDs.contains) ?? true }
+        guard isOffered(primary) else { return nil }
+        var result = result
+        result.actions = .available(primary: primary, secondary: secondary.filter { isOffered($0.value) })
+        return result
     }
 
     private func rank() {

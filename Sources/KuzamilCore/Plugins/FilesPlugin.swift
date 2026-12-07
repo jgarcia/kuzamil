@@ -7,11 +7,14 @@ public struct SpotlightItem: Hashable, Sendable {
     public var name: String
     /// When the user last opened it, if Spotlight knows.
     public var lastUsed: Date?
+    /// A folder (as opposed to a file, or a package such as an app, which counts as a file).
+    public var isFolder: Bool
 
-    public init(path: String, name: String, lastUsed: Date? = nil) {
+    public init(path: String, name: String, lastUsed: Date? = nil, isFolder: Bool = false) {
         self.path = path
         self.name = name
         self.lastUsed = lastUsed
+        self.isFolder = isFolder
     }
 }
 
@@ -60,6 +63,12 @@ public final class FilesPlugin: Plugin {
     private static let open = Action(id: "open", label: "Open")
     private static let reveal = Action(id: "reveal", label: "Reveal in Finder")
     private static let copyPath = Action(id: "copy-path", label: "Copy Path")
+    /// ⌃↩ on a file: Run in Rex, working in the file's folder.
+    private static let runInRexInParent = Action(id: "run-in-rex-in-parent", label: "Run in Rex…", handsOffTo: rexPluginID)
+    /// ⌃↩ on a folder: Run in Rex, working in the folder itself.
+    private static let runInRexInFolder = Action(id: "run-in-rex-in-folder", label: "Run in Rex…", handsOffTo: rexPluginID)
+    private static let rexPluginID = "rex"
+    private static let runInRexCommandID = "run-in-rex"
 
     public let commands = [files]
     private let spotlight: any SpotlightQuery
@@ -140,11 +149,26 @@ public final class FilesPlugin: Plugin {
     public func perform(_ result: Result, action: Action) async -> Outcome {
         let path = result.id
         switch action.id {
+        case Self.runInRexInParent.id: return runInRex(in: (path as NSString).deletingLastPathComponent)
+        case Self.runInRexInFolder.id: return runInRex(in: path)
         case Self.reveal.id: await workspace.revealInFinder(path: path)
         case Self.copyPath.id: await workspace.copyToClipboard(path)
         default: await workspace.open(path: path)
         }
         return .dismiss
+    }
+
+    /// Hands off to the Rex Plugin's Run in Rex, working in `folder`.
+    private func runInRex(in folder: String) -> Outcome {
+        .enterScope(ScopeTarget(
+            pluginID: Self.rexPluginID, commandID: Self.runInRexCommandID, parameters: ["cwd": folder],
+            parameterText: Self.abbreviate(folder, home: homeFolder)
+        ))
+    }
+
+    /// `path` with the home folder written as `~`.
+    private static func abbreviate(_ path: String, home: String) -> String {
+        path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }
 
     /// The name contains the query anywhere, ignoring case and accents.
@@ -176,13 +200,14 @@ public final class FilesPlugin: Plugin {
 
     private static func result(for item: SpotlightItem, home: String) -> Result {
         let parent = (item.path as NSString).deletingLastPathComponent
-        let abbreviated = parent == home ? "~" : parent.hasPrefix(home + "/") ? "~" + parent.dropFirst(home.count) : parent
         return Result(
             id: item.path,
             title: item.name,
-            subtitle: abbreviated,
+            subtitle: abbreviate(parent, home: home),
             icon: .fileIcon(path: item.path),
-            actions: .available(primary: open, secondary: [.command: reveal, .option: copyPath])
+            actions: .available(primary: open, secondary: [
+                .command: reveal, .option: copyPath, .control: item.isFolder ? runInRexInFolder : runInRexInParent,
+            ])
         )
     }
 }

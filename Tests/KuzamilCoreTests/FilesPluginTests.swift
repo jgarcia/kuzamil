@@ -49,8 +49,8 @@ final class FakeWorkspace: FileWorkspace, @unchecked Sendable {
     func copyToClipboard(_ text: String) async { lock.withLock { _copied.append(text) } }
 }
 
-func item(_ path: String, lastUsed: Date? = nil) -> SpotlightItem {
-    SpotlightItem(path: path, name: (path as NSString).lastPathComponent, lastUsed: lastUsed)
+func item(_ path: String, lastUsed: Date? = nil, isFolder: Bool = false) -> SpotlightItem {
+    SpotlightItem(path: path, name: (path as NSString).lastPathComponent, lastUsed: lastUsed, isFolder: isFolder)
 }
 
 struct FilesPluginTests {
@@ -275,5 +275,90 @@ struct FilesPluginTests {
         try await eventually { !launcher.isOpen }
 
         #expect(workspace.opened == ["/Users/me/Documents/report.txt"])
+    }
+
+    // MARK: Handing off to Run in Rex
+
+    @Test func controlReturnOnAFileEntersRunInRexWorkingInItsFolder() async throws {
+        let (plugin, _) = plugin([item("/Users/me/Documents/Work/report.txt")])
+        let report = try #require(await scopeResults(plugin, "rep").first)
+        let handOff = try #require(report.action(for: .control))
+
+        let outcome = await plugin.perform(report, action: handOff)
+
+        #expect(handOff.label == "Run in Rex…")
+        #expect(handOff.handsOffTo == "rex")
+        #expect(outcome == .enterScope(ScopeTarget(
+            pluginID: "rex", commandID: "run-in-rex", parameters: ["cwd": "/Users/me/Documents/Work"],
+            parameterText: "~/Documents/Work"
+        )))
+        #expect(workspace.opened.isEmpty && workspace.revealed.isEmpty && workspace.copied.isEmpty)
+    }
+
+    @Test func controlReturnOnAFolderEntersRunInRexWorkingInTheFolderItself() async throws {
+        let (plugin, _) = plugin([item("/Users/me/Documents/Work", isFolder: true)])
+        let work = try #require(await scopeResults(plugin, "work").first)
+
+        let outcome = await plugin.perform(work, action: try #require(work.action(for: .control)))
+
+        #expect(outcome == .enterScope(ScopeTarget(
+            pluginID: "rex", commandID: "run-in-rex", parameters: ["cwd": "/Users/me/Documents/Work"],
+            parameterText: "~/Documents/Work"
+        )))
+    }
+
+    /// The real Files and Rex Plugins in a Launcher, with a fake Spotlight and `rex`.
+    @MainActor
+    func launcherWithRex(rexIsOn: Bool, rex: FakeRexRunner = FakeRexRunner()) -> Launcher {
+        let (files, _) = plugin([item("/Users/me/Documents/Work/report.txt")])
+        let rexPlugin = RexPlugin(runner: rex, homeFolder: Self.home)
+        let launcher = Launcher(registry: PluginRegistry([files, rexPlugin], isTurnedOn: { $0 != "rex" || rexIsOn }))
+        launcher.summon()
+        return launcher
+    }
+
+    @MainActor
+    func findReport(_ launcher: Launcher) async throws {
+        launcher.setQuery("files")
+        try await eventually { launcher.selectedResult?.command?.id == "files" }
+        launcher.handle(.enter())
+        try await eventually { launcher.breadcrumb == ["Files"] }
+        launcher.setQuery("rep")
+        try await eventually { launcher.selectedResult?.result.title == "report.txt" }
+    }
+
+    @Test @MainActor func controlReturnLandsInRunInRexWhichRunsInTheFilesFolderAndKeepsItsKeys() async throws {
+        let rex = FakeRexRunner()
+        let run = ["run", "-s", RexFixture.lagoon, "-c", "/Users/me/Documents/Work"] + RexCommandTests.shell("ls")
+        rex.answer(run, with: RexFixture.ok(RexFixture.ranInNewTab))
+        let launcher = launcherWithRex(rexIsOn: true, rex: rex)
+        try await findReport(launcher)
+
+        launcher.handle(.enter(.control))
+
+        try await eventually { launcher.breadcrumb.count == 2 }
+        #expect(launcher.breadcrumb == ["Files", "Run in Rex · ~/Documents/Work"])
+        #expect(launcher.query == "")
+        launcher.setQuery("ls")
+        try await eventually { launcher.selectedResult?.result.title == "Run `ls`" }
+        let shown = try #require(launcher.selectedResult?.result)
+        #expect(shown.action(for: .command)?.label == "Run in Split")
+        #expect(shown.action(for: .option)?.label == "Run in Session…")
+        launcher.handle(.enter())
+        try await eventually { !launcher.isOpen }
+        #expect(rex.calls.contains(run))
+    }
+
+    @Test @MainActor func controlReturnIsNotOfferedWhenRexIsOff() async throws {
+        let launcher = launcherWithRex(rexIsOn: false)
+        try await findReport(launcher)
+
+        let report = try #require(launcher.selectedResult?.result)
+        #expect(report.action(for: .control) == nil)
+        #expect(report.action(for: .command)?.label == "Reveal in Finder")
+        launcher.handle(.enter(.control))
+        try await settle()
+        #expect(launcher.beeps == 1)
+        #expect(launcher.breadcrumb == ["Files"])
     }
 }

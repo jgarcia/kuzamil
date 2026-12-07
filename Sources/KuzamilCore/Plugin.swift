@@ -25,11 +25,16 @@ public protocol Plugin: AnyObject, Sendable {
 
     /// Runs `action` on `result` (a Result this Plugin produced) and says what the Launcher does next.
     func perform(_ result: Result, action: Action) async -> Outcome
+
+    /// Runs one of this Plugin's run-at-once Commands, picked by the user, and says what the Launcher
+    /// does next. (Picking a Command that enters a Scope enters it without asking the Plugin.)
+    func run(_ command: Command) async -> Outcome
 }
 
 extension Plugin {
     public var canBeTurnedOff: Bool { true }
     public var commands: [Command] { [] }
+    public func run(_ command: Command) async -> Outcome { .stayOpen }
     public func summoned() async {}
     public func dismissed() async {}
 }

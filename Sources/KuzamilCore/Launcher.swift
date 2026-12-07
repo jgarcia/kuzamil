@@ -1,17 +1,37 @@
 import Foundation
 import Observation
 
-/// A Result as the Launcher shows it: tagged with the Plugin that contributed it.
+/// A Result as the Launcher shows it: tagged with the Plugin that contributed it. At the Root a
+/// Plugin's Commands are shown as Results too, carrying the Command they stand for.
 public struct LauncherResult: Hashable, Sendable, Identifiable {
     public var pluginID: String
     public var result: Result
+    /// The Command this Result stands for, or nil for a Result the Plugin answered with.
+    public var command: Command?
+
+    init(pluginID: String, result: Result) {
+        self.pluginID = pluginID
+        self.result = result
+    }
+
+    init(pluginID: String, command: Command) {
+        self.pluginID = pluginID
+        self.command = command
+        let action = switch command.kind {
+        case .runsAtOnce: Action(id: "run", label: "Run")
+        case .entersScope: Action(id: "enter", label: "Open")
+        }
+        self.result = Result(id: command.id, title: command.name, icon: command.icon, actions: .available(primary: action))
+    }
 
     public struct ID: Hashable, Sendable {
         public var pluginID: String
         public var resultID: String
+        /// Keeps a Command apart from a Result of the same Plugin that happens to share its id.
+        public var isCommand: Bool
     }
 
-    public var id: ID { ID(pluginID: pluginID, resultID: result.id) }
+    public var id: ID { ID(pluginID: pluginID, resultID: result.id, isCommand: command != nil) }
 }
 
 /// The headless Launcher engine. The view layer renders its state and feeds it events; it knows
@@ -28,6 +48,11 @@ public final class Launcher {
 
     public var selectedResult: LauncherResult? {
         results.first { $0.id == selection }
+    }
+
+    /// The display name of the Plugin that contributed `result`, shown faintly on its row.
+    public func pluginName(of result: LauncherResult) -> String? {
+        plugins.first { $0.id == result.pluginID }?.displayName
     }
 
     /// The keys the Launcher handles.
@@ -109,6 +134,7 @@ public final class Launcher {
                 }
             })
         }
+        rank() // Commands match by name straight away, without waiting on any Plugin
     }
 
     public func handle(_ key: Key) {
@@ -121,14 +147,30 @@ public final class Launcher {
         }
     }
 
+    /// A click on a row: selects it and runs its primary Action. Informational rows ignore clicks.
+    public func click(_ id: LauncherResult.ID) {
+        guard isOpen, let clicked = results.first(where: { $0.id == id }), !clicked.result.isInformational else { return }
+        selection = id
+        selectionMoved = true
+        run(clicked, nil)
+    }
+
     private func runSelected(_ modifier: Modifier?) {
-        guard let selected = selectedResult,
-              let action = selected.result.action(for: modifier),
+        guard let selected = selectedResult else { return }
+        run(selected, modifier)
+    }
+
+    private func run(_ selected: LauncherResult, _ modifier: Modifier?) {
+        guard let action = selected.result.action(for: modifier),
               let plugin = plugins.first(where: { $0.id == selected.pluginID })
         else { return }
         let summon = summonCount
         Task { [weak self] in
-            let outcome = await plugin.perform(selected.result, action: action)
+            let outcome: Outcome = switch selected.command {
+            case nil: await plugin.perform(selected.result, action: action)
+            case let command? where command.kind == .runsAtOnce: await plugin.run(command)
+            case let command?: .enterScope(ScopeTarget(pluginID: plugin.id, commandID: command.id))
+            }
             self?.apply(outcome, summon: summon)
         }
     }
@@ -157,22 +199,15 @@ public final class Launcher {
     }
 
     private func rank() {
-        results = plugins.flatMap { plugin in
-            (batches[plugin.id]?.results ?? [])
-                .filter { matches($0, query) }
-                .map { LauncherResult(pluginID: plugin.id, result: $0) }
-        }
+        results = KuzamilCore.rank(plugins.flatMap { plugin in
+            plugin.commands.map { LauncherResult(pluginID: plugin.id, command: $0) }
+                + (batches[plugin.id]?.results ?? []).map { LauncherResult(pluginID: plugin.id, result: $0) }
+        }, for: query)
         // Keep a selection the user moved to while it's still there; otherwise follow the top.
         if !(selectionMoved && selectedResult != nil) {
             selection = results.first { !$0.result.isInformational }?.id
             selectionMoved = false
         }
-    }
-
-    /// A simple case-insensitive substring match on the title or an extra match field.
-    /// Ranking tiers come later.
-    private func matches(_ result: Result, _ query: String) -> Bool {
-        ([result.title] + result.extraMatchFields).contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
     private func clearResults() {

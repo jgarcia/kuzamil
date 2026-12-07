@@ -57,10 +57,14 @@ public struct Action: Codable, Hashable, Sendable {
     public var id: String
     /// What the Launcher shows for it ("Reveal in Finder").
     public var label: String
+    /// The id of the other Plugin whose Scope this Action enters, if it hands off to one. The Launcher
+    /// doesn't offer it while that Plugin is missing or turned off.
+    public var handsOffTo: String?
 
-    public init(id: String, label: String) {
+    public init(id: String, label: String, handsOffTo: String? = nil) {
         self.id = id
         self.label = label
+        self.handsOffTo = handsOffTo
     }
 }
 

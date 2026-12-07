@@ -89,4 +89,13 @@ struct RankingTests {
         #expect(shown == ["Café", "CAFETERIA"])
         #expect(accentedQuery == ["resume.pdf"])
     }
+
+    @Test func atMostThirtyResultsAreShownTheBestRanked() async throws {
+        // Titles "item 10" ... "item 49": all prefix hits of equal length, so alphabetical decides.
+        let many = (10..<50).reversed().map { result("\($0)", "item \($0)") }
+
+        let shown = try await titles(for: "item", from: many)
+
+        #expect(shown == (10..<40).map { "item \($0)" })
+    }
 }

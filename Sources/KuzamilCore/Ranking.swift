@@ -46,7 +46,11 @@ private func score(_ result: Result, for query: String) -> Int? {
     return ([title].compactMap { $0 } + extras).min()
 }
 
-/// Orders the Results that match `query`, dropping the rest: by tier, then shorter title, then alphabetically.
+/// The most Results the Launcher shows.
+let maxResults = 30
+
+/// Orders the Results that match `query`, dropping the rest: by tier, then shorter title, then
+/// alphabetically. Keeps the best `maxResults`.
 func rank(_ results: [LauncherResult], for query: String) -> [LauncherResult] {
     results
         .compactMap { result in score(result.result, for: query).map { (result: result, score: $0) } }
@@ -57,5 +61,6 @@ func rank(_ results: [LauncherResult], for query: String) -> [LauncherResult] {
             if x.folded != y.folded { return x.folded < y.folded }
             return x < y
         }
+        .prefix(maxResults)
         .map(\.result)
 }

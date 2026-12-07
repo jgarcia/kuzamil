@@ -34,6 +34,15 @@ public struct LauncherResult: Hashable, Sendable, Identifiable {
     public var id: ID { ID(pluginID: pluginID, resultID: result.id, isCommand: command != nil) }
 }
 
+/// A Scope the Launcher is in: a Command's Scope, set up with its parameter values.
+public struct Scope: Hashable, Sendable {
+    public var target: ScopeTarget
+    /// The Command's name, shown in the breadcrumb.
+    public var title: String
+    public var icon: Icon?
+    public var placeholder: String?
+}
+
 /// The headless Launcher engine. The view layer renders its state and feeds it events; it knows
 /// nothing about windows, SwiftUI or AppKit.
 @MainActor
@@ -45,6 +54,18 @@ public final class Launcher {
     public private(set) var results: [LauncherResult] = []
     /// The selected Result, if any. Never an informational Result.
     public private(set) var selection: LauncherResult.ID?
+
+    /// The Scopes entered, outermost first. Empty at the Root.
+    public private(set) var scopes: [Scope] = []
+
+    /// The breadcrumb under the field: the title of each Scope entered, outermost first.
+    public var breadcrumb: [String] { scopes.map(\.title) }
+
+    /// The icon at the start of the search field: the current Scope's, or a magnifying glass at the Root.
+    public var fieldIcon: Icon { scopes.last?.icon ?? .symbol(name: "magnifyingglass") }
+
+    /// The search field's placeholder: the current Scope's own, or "Search" at the Root.
+    public var placeholder: String { scopes.last?.placeholder ?? "Search" }
 
     public var selectedResult: LauncherResult? {
         results.first { $0.id == selection }
@@ -81,7 +102,12 @@ public final class Launcher {
         case enter(Modifier? = nil)
         /// ⌘1–9: runs the primary Action of the nth selectable Result.
         case number(Int)
+        /// Esc: clears the query, else backs out of the Scope, else dismisses.
         case escape
+        /// Tab: enters the selected Command's Scope.
+        case tab
+        /// ⌫: backs out of the Scope when the query is empty.
+        case deleteBackward
     }
 
     @ObservationIgnored private let registry: PluginRegistry
@@ -94,6 +120,15 @@ public final class Launcher {
     @ObservationIgnored private var hooks: Task<Void, Never>?
     /// Counts summons, so an Action still running from an earlier one can't act on this one.
     @ObservationIgnored private var summonCount = 0
+    /// What each level under the current Scope looked like when the next Scope was entered, innermost
+    /// last, so backing out restores it.
+    @ObservationIgnored private var savedLevels: [SavedLevel] = []
+
+    private struct SavedLevel {
+        var query: String
+        var batches: [String: ResultBatch]
+        var selection: LauncherResult.ID?
+    }
 
     public init(registry: PluginRegistry) {
         self.registry = registry
@@ -106,6 +141,8 @@ public final class Launcher {
         summonCount += 1
         isOpen = true
         query = ""
+        scopes = []
+        savedLevels = []
         clearResults()
         runHooks { await $0.summoned() }
     }
@@ -114,6 +151,8 @@ public final class Launcher {
         guard isOpen else { return }
         isOpen = false
         query = ""
+        scopes = []
+        savedLevels = []
         heldModifier = nil // its release may come while the Launcher is hidden
         clearResults()
         runHooks { await $0.dismissed() }
@@ -143,9 +182,18 @@ public final class Launcher {
         guard isOpen, text != query else { return }
         query = text
         clearResults()
-        guard !text.isEmpty else { return } // an empty Root query shows nothing
-        let query = Query(text: text)
-        for plugin in plugins where plugin.answersAtRoot {
+        startQuery()
+    }
+
+    /// Asks the current Scope's Plugin, or every Root-answering Plugin at the Root, about the query.
+    private func startQuery() {
+        let scope = scopes.last?.target
+        guard scope != nil || !query.isEmpty else { return } // an empty Root query shows nothing
+        let query = Query(text: query, scope: scope)
+        let asked = plugins.filter { plugin in
+            if let scope { plugin.id == scope.pluginID } else { plugin.answersAtRoot }
+        }
+        for plugin in asked {
             let stream = plugin.results(for: query)
             let pluginID = plugin.id
             queryTasks.append(Task { [weak self] in
@@ -158,15 +206,58 @@ public final class Launcher {
         rank() // Commands match by name straight away, without waiting on any Plugin
     }
 
-    public func handle(_ key: Key) {
-        guard isOpen else { return }
+    /// Enters `target`'s Scope with an empty query, remembering the current level to come back to.
+    /// Does nothing if its Plugin isn't on or has no such Command.
+    private func enter(_ target: ScopeTarget) {
+        guard let command = plugins.first(where: { $0.id == target.pluginID })?
+            .commands.first(where: { $0.id == target.commandID })
+        else { return }
+        savedLevels.append(SavedLevel(query: query, batches: batches, selection: selection))
+        scopes.append(Scope(target: target, title: command.name, icon: command.icon, placeholder: command.placeholder))
+        query = ""
+        clearResults()
+        startQuery()
+    }
+
+    /// Backs out of the current Scope, restoring the previous level's query, Results and selection.
+    private func popScope() {
+        guard !scopes.isEmpty, let saved = savedLevels.popLast() else { return }
+        scopes.removeLast()
+        clearResults()
+        query = saved.query
+        batches = saved.batches
+        selection = saved.selection
+        // The user left from this Result, so it stays selected while it's there, even if the
+        // refreshed Results would put another on top.
+        selectionMoved = saved.selection != nil
+        rank()
+        startQuery() // refreshes the restored Results
+    }
+
+    /// Feeds a key to the Launcher. Returns false for a key it leaves to the search field (⌫ when
+    /// the query isn't empty).
+    @discardableResult
+    public func handle(_ key: Key) -> Bool {
+        guard isOpen else { return false }
         switch key {
         case .up: moveSelection(by: -1)
         case .down: moveSelection(by: 1)
         case let .enter(modifier): runSelected(modifier)
         case let .number(n): runNumbered(n)
-        case .escape: dismiss()
+        case .tab: enterSelectedScope()
+        case .escape:
+            if !query.isEmpty { setQuery("") } else if !scopes.isEmpty { popScope() } else { dismiss() }
+        case .deleteBackward:
+            guard query.isEmpty else { return false } // the field deletes the character
+            popScope()
         }
+        return true
+    }
+
+    /// Tab: enters the selected Command's Scope, if it's a Command that enters one.
+    private func enterSelectedScope() {
+        guard let selected = selectedResult, let command = selected.command, command.kind == .entersScope else { return }
+        enter(ScopeTarget(pluginID: selected.pluginID, commandID: command.id))
     }
 
     /// The Results that can be selected, in displayed order.
@@ -224,7 +315,7 @@ public final class Launcher {
         switch outcome {
         case .dismiss: dismiss()
         case .stayOpen: break
-        case .enterScope: break // Scopes come later.
+        case let .enterScope(target): enter(target)
         }
     }
 
@@ -243,10 +334,17 @@ public final class Launcher {
     }
 
     private func rank() {
-        results = KuzamilCore.rank(plugins.flatMap { plugin in
-            plugin.commands.map { LauncherResult(pluginID: plugin.id, command: $0) }
-                + (batches[plugin.id]?.results ?? []).map { LauncherResult(pluginID: plugin.id, result: $0) }
-        }, for: query)
+        if let scope = scopes.last {
+            // Only the Scope's Plugin answers, and an empty query keeps the Plugin's own order.
+            let answered = (batches[scope.target.pluginID]?.results ?? [])
+                .map { LauncherResult(pluginID: scope.target.pluginID, result: $0) }
+            results = query.isEmpty ? Array(answered.prefix(maxResults)) : KuzamilCore.rank(answered, for: query)
+        } else {
+            results = KuzamilCore.rank(plugins.flatMap { plugin in
+                plugin.commands.map { LauncherResult(pluginID: plugin.id, command: $0) }
+                    + (batches[plugin.id]?.results ?? []).map { LauncherResult(pluginID: plugin.id, result: $0) }
+            }, for: query)
+        }
         // Keep a selection the user moved to while it's still there; otherwise follow the top.
         if !(selectionMoved && selectedResult != nil) {
             selection = results.first { !$0.result.isInformational }?.id

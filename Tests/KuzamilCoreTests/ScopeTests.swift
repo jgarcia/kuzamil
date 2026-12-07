@@ -1,0 +1,183 @@
+import KuzamilCore
+import Testing
+
+@MainActor
+struct ScopeTests {
+    let files = Command(
+        id: "files", name: "Files", icon: .symbol(name: "doc"), placeholder: "Search files…", kind: .entersScope
+    )
+
+    /// A Launcher with a Files-like Plugin (answering only in its Scope) and a Root Plugin, summoned.
+    func launcher(scopeResults: [Result] = [result("report", "q3-report.pdf"), result("notes", "notes.txt")])
+        -> (Launcher, FakePlugin, FakePlugin)
+    {
+        let scoped = FakePlugin(id: "files", answersAtRoot: false, results: scopeResults, commands: [files])
+        let root = FakePlugin(id: "root", results: [result("fig", "Figma"), result("fil", "Filmora")])
+        let launcher = Launcher(registry: PluginRegistry([root, scoped]))
+        launcher.summon()
+        return (launcher, scoped, root)
+    }
+
+    /// Waits for the Result (or Command) with `id` to show, then moves the selection to it.
+    func select(_ id: String, isCommand: Bool = false, in launcher: Launcher) async throws {
+        func matches(_ r: LauncherResult?) -> Bool { r?.result.id == id && (r?.command != nil) == isCommand }
+        try await eventually("\(id) shown") { launcher.results.contains { matches($0) } }
+        while !matches(launcher.selectedResult) { launcher.handle(.down) }
+    }
+
+    /// Types "fi" at the Root and picks the Files Command with `key`.
+    func enterFiles(_ launcher: Launcher, with key: Launcher.Key = .enter()) async throws {
+        launcher.setQuery("fi")
+        try await select("files", isCommand: true, in: launcher)
+        launcher.handle(key)
+        try await eventually { launcher.breadcrumb == ["Files"] }
+    }
+
+    @Test func pickingAnEnterScopeCommandEntersItsScopeWithTheScopesIconPlaceholderAndBreadcrumb() async throws {
+        let plugin = FakePlugin(id: "files", answersAtRoot: false, commands: [files])
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+
+        launcher.summon()
+        #expect(launcher.fieldIcon == .symbol(name: "magnifyingglass"))
+        #expect(launcher.placeholder == "Search")
+        #expect(launcher.breadcrumb.isEmpty)
+        launcher.setQuery("fil")
+        try await eventually { launcher.selectedResult?.command != nil }
+        launcher.handle(.enter())
+        try await eventually { !launcher.breadcrumb.isEmpty }
+
+        #expect(launcher.breadcrumb == ["Files"])
+        #expect(launcher.fieldIcon == .symbol(name: "doc"))
+        #expect(launcher.placeholder == "Search files…")
+        #expect(launcher.query == "")
+        #expect(launcher.isOpen)
+    }
+
+    @Test func tabOnAnEnterScopeCommandEntersItsScope() async throws {
+        let (launcher, _, _) = launcher()
+
+        try await enterFiles(launcher, with: .tab)
+
+        #expect(launcher.placeholder == "Search files…")
+    }
+
+    @Test func tabOnAnyOtherResultDoesNothing() async throws {
+        let (launcher, scoped, root) = launcher()
+        launcher.setQuery("fi")
+        try await select("fig", in: launcher)
+
+        launcher.handle(.tab)
+        try await settle()
+
+        #expect(launcher.breadcrumb.isEmpty)
+        #expect(launcher.query == "fi")
+        #expect(root.performed.isEmpty && scoped.performed.isEmpty)
+    }
+
+    @Test func insideAScopeOnlyItsPluginAnswersAndCommandsAreNotShown() async throws {
+        let (launcher, scoped, _) = launcher()
+        nonisolated(unsafe) var asked: [Query] = []
+        scoped.respond { q, c in
+            asked.append(q)
+            c.yield(ResultBatch([result("report", "q3-report.pdf"), result("file", "Files.md")]))
+            c.finish()
+        }
+        try await enterFiles(launcher)
+
+        launcher.setQuery("rep")
+        try await eventually { launcher.results.map(\.result.id) == ["report"] }
+        launcher.setQuery("fi")
+        try await eventually { launcher.results.map(\.result.id) == ["file"] }
+
+        #expect(asked.last == Query(text: "fi", scope: ScopeTarget(pluginID: "files", commandID: "files")))
+        #expect(launcher.results.allSatisfy { $0.pluginID == "files" && $0.command == nil })
+    }
+
+    @Test func escapeClearsTheQueryThenBacksOutOfTheScopeThenDismisses() async throws {
+        let (launcher, _, _) = launcher()
+        try await enterFiles(launcher)
+        launcher.setQuery("rep")
+
+        launcher.handle(.escape)
+        #expect(launcher.query == "")
+        #expect(launcher.breadcrumb == ["Files"])
+
+        launcher.handle(.escape)
+        #expect(launcher.breadcrumb.isEmpty)
+        #expect(launcher.isOpen)
+        #expect(launcher.query == "fi")
+
+        launcher.handle(.escape) // clears the restored Root query
+        #expect(launcher.query == "")
+        launcher.handle(.escape)
+        #expect(!launcher.isOpen)
+    }
+
+    @Test func deleteBackwardOnAnEmptyQueryBacksOutButIsLeftToTheFieldOtherwise() async throws {
+        let (launcher, _, _) = launcher()
+        try await enterFiles(launcher)
+        launcher.setQuery("r")
+
+        #expect(launcher.handle(.deleteBackward) == false)
+        #expect(launcher.breadcrumb == ["Files"])
+
+        launcher.setQuery("")
+        #expect(launcher.handle(.deleteBackward) == true)
+        #expect(launcher.breadcrumb.isEmpty)
+        #expect(launcher.isOpen)
+    }
+
+    @Test func deleteBackwardOnAnEmptyQueryAtTheRootDoesNothing() async throws {
+        let (launcher, _, _) = launcher()
+
+        launcher.handle(.deleteBackward)
+
+        #expect(launcher.isOpen)
+        #expect(launcher.breadcrumb.isEmpty)
+    }
+
+    @Test func backingOutRestoresThePreviousLevelsQueryAndSelection() async throws {
+        let (launcher, _, _) = launcher()
+        try await enterFiles(launcher, with: .tab)
+        launcher.setQuery("txt")
+        try await eventually { launcher.results.map(\.result.id) == ["notes"] }
+
+        launcher.handle(.escape)
+        launcher.handle(.escape)
+
+        #expect(launcher.query == "fi")
+        #expect(launcher.selectedResult?.result.id == "files")
+        #expect(launcher.selectedResult?.command != nil)
+        try await settle() // the restored query's refreshed Results keep the selection
+        #expect(launcher.selectedResult?.result.id == "files")
+        #expect(Set(launcher.results.map(\.result.title)) == ["Figma", "Filmora", "Files"])
+    }
+
+    @Test func anActionWhoseOutcomeEntersAScopePushesItAndScopesStack() async throws {
+        let (launcher, scoped, _) = launcher()
+        scoped.outcome = .enterScope(ScopeTarget(pluginID: "files", commandID: "files"))
+        try await enterFiles(launcher)
+        launcher.setQuery("txt")
+        try await select("notes", in: launcher)
+
+        launcher.handle(.enter())
+
+        try await eventually { launcher.breadcrumb == ["Files", "Files"] }
+        #expect(launcher.query == "")
+        launcher.handle(.escape)
+        #expect(launcher.breadcrumb == ["Files"])
+        #expect(launcher.query == "txt")
+        #expect(launcher.selectedResult?.result.id == "notes")
+    }
+
+    @Test func dismissingLeavesTheScopeSoTheNextSummonStartsAtTheRoot() async throws {
+        let (launcher, _, _) = launcher()
+        try await enterFiles(launcher, with: .tab)
+
+        launcher.dismiss()
+        launcher.summon()
+
+        #expect(launcher.breadcrumb.isEmpty)
+        #expect(launcher.placeholder == "Search")
+    }
+}

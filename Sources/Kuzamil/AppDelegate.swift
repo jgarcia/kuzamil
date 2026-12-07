@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installHiddenMenu(openSettings: (self, #selector(openSettings)))
         let registry = PluginRegistry([
             AppsPlugin(catalog: SystemAppCatalog()),
+            FilesPlugin(spotlight: SystemSpotlightQuery(), workspace: SystemFileWorkspace(), homeFolder: NSHomeDirectory()),
             RexPlugin(runner: ProcessRexRunner(), bringRexToFront: bringRexToFront),
             KuzamilPlugin(app: SystemKuzamilApp(settings: settings)),
         ])

@@ -8,6 +8,8 @@ extension Launcher.Key {
         case 45 where modifiers == [.control]: self = .down // ⌃N
         case 35 where modifiers == [.control]: self = .up // ⌃P
         case 53: self = .escape
+        case 48 where modifiers.isEmpty: self = .tab
+        case 51 where modifiers.isEmpty: self = .deleteBackward
         case 36, 76: self = .enter(Modifier.held(in: modifiers))
         default:
             guard modifiers == [.command], let n = Self.digits[keyCode] else { return nil }

@@ -35,4 +35,10 @@ struct KeyTests {
         #expect(Launcher.Key(keyCode: 45, modifiers: []) == nil)
         #expect(Launcher.Key(keyCode: 35, modifiers: [.command]) == nil)
     }
+
+    @Test func tabAndDeleteAreScopeKeys() {
+        #expect(Launcher.Key(keyCode: 48, modifiers: []) == .tab)
+        #expect(Launcher.Key(keyCode: 51, modifiers: []) == .deleteBackward)
+        #expect(Launcher.Key(keyCode: 51, modifiers: [.option]) == nil) // ⌥⌫ deletes a word in the field
+    }
 }

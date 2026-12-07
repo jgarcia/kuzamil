@@ -9,27 +9,48 @@ extension KeyboardShortcuts.Name {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controller: LauncherWindowController?
+    private var launcher: Launcher?
+    private let settings = SettingsWindowController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        installHiddenEditMenu()
-        let registry = PluginRegistry([AppsPlugin(catalog: SystemAppCatalog())])
+        installHiddenMenu(openSettings: (self, #selector(openSettings)))
+        let registry = PluginRegistry([
+            AppsPlugin(catalog: SystemAppCatalog()),
+            KuzamilPlugin(app: SystemKuzamilApp(settings: settings)),
+        ])
         let launcher = Launcher(registry: registry)
+        self.launcher = launcher
         controller = LauncherWindowController(launcher: launcher)
         // Carbon hot keys under the hood: no Accessibility or Input Monitoring permission needed.
         KeyboardShortcuts.onKeyDown(for: .toggleLauncher) { [weak launcher] in
             launcher?.toggle()
         }
     }
+
+    /// Reopening the app from Finder or Spotlight opens the settings window: with no Dock or menu
+    /// bar icon, it's the only other way in.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return false
+    }
+
+    /// ⌘, while the Launcher is open (and reopening the app): dismiss the Launcher, show settings.
+    @objc func openSettings() {
+        launcher?.dismiss()
+        settings.show()
+    }
 }
 
 /// The app never shows a menu bar, but key equivalents still go through the main menu, so this
-/// is what makes ⌘C, ⌘V and ⌘A work in the Launcher's text field.
+/// is what makes ⌘C, ⌘V and ⌘A work in the Launcher's text field, and ⌘, open settings.
 @MainActor
-private func installHiddenEditMenu() {
+private func installHiddenMenu(openSettings: (target: AnyObject, action: Selector)) {
     let main = NSMenu()
     let appItem = NSMenuItem()
     main.addItem(appItem)
     let appMenu = NSMenu()
+    let settingsItem = appMenu.addItem(withTitle: "Settings…", action: openSettings.action, keyEquivalent: ",")
+    settingsItem.target = openSettings.target
     appMenu.addItem(withTitle: "Quit Kuzamil", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     appItem.submenu = appMenu
 

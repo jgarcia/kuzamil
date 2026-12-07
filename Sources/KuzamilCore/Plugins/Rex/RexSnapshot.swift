@@ -1,0 +1,152 @@
+import Foundation
+
+/// What Rex looked like at the last summon: its sessions, their tabs, and each tab's focused pane.
+/// Rex calls a tab a window and a pane a block.
+struct RexSnapshot: Sendable {
+    struct Session: Sendable {
+        var id: String
+        var label: String
+        var tabs: [Tab]
+    }
+
+    struct Tab: Sendable {
+        var id: String
+        var label: String
+        var focusedPane: Pane?
+    }
+
+    struct Pane: Sendable {
+        var id: String
+        var title: String?
+        /// The foreground process's working directory (never `pwd`, which is empty without OSC 7).
+        var cwd: String?
+        var home: String?
+        var programStatus: ProgramStatus?
+    }
+
+    struct ProgramStatus: Sendable {
+        var state: String
+        var app: String?
+    }
+
+    var sessions: [Session]
+
+    /// Runs the snapshot calls: `ls`, then `session inspect` per session, then `process`, `title` and
+    /// `program_status` per tab's focused pane, each stage in parallel.
+    static func load(using runner: any RexRunner) async throws(RexNotFound) -> RexSnapshot {
+        let ls = try await runner.run(["ls", "--json"])
+        let listed = (decode(LsJSON.self, ls)?.sessions ?? [])
+        do {
+            let sessions = try await withThrowingTaskGroup(of: (Int, Session?).self) { group in
+                for (index, entry) in listed.enumerated() {
+                    group.addTask { (index, try await loadSession(entry, using: runner)) }
+                }
+                var loaded: [(Int, Session?)] = []
+                for try await result in group { loaded.append(result) }
+                return loaded.sorted { $0.0 < $1.0 }.compactMap(\.1)
+            }
+            return RexSnapshot(sessions: sessions)
+        } catch {
+            throw RexNotFound()
+        }
+    }
+
+    private static func loadSession(_ entry: LsJSON.Entry, using runner: any RexRunner) async throws -> Session? {
+        let output = try await runner.run(["session", "inspect", entry.session_id, "--json"])
+        guard let inspected = decode(InspectJSON.self, output) else {
+            return Session(id: entry.session_id, label: entry.label ?? "", tabs: [])
+        }
+        let tabs = try await withThrowingTaskGroup(of: (Int, Tab).self) { group in
+            for (index, window) in inspected.windows.enumerated() {
+                group.addTask {
+                    let pane = try await window.focused_block_id.asyncMap {
+                        try await loadPane($0, session: entry.session_id, using: runner)
+                    }
+                    return (index, Tab(id: window.window_id, label: window.label ?? "", focusedPane: pane))
+                }
+            }
+            var loaded: [(Int, Tab)] = []
+            for try await tab in group { loaded.append(tab) }
+            return loaded.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        return Session(id: entry.session_id, label: inspected.label ?? entry.label ?? "", tabs: tabs)
+    }
+
+    private static func loadPane(_ block: String, session: String, using runner: any RexRunner) async throws -> Pane {
+        func call(_ method: String) async throws -> RexOutput {
+            try await runner.run(["block", "call", "-s", session, "-b", block, method])
+        }
+        async let process = call("process")
+        async let title = call("title")
+        async let status = call("program_status")
+        let processJSON = decode(ProcessJSON.self, try await process)
+        let titleJSON = decode(TitleJSON.self, try await title)
+        let records = decode(ProgramStatusJSON.self, try await status)?.records ?? []
+        // The pane's own record has no id; the others are reported by its program's subagents.
+        let own = records.first { $0.id == nil } ?? records.first
+        return Pane(
+            id: block,
+            title: titleJSON?.title.flatMap { $0.isEmpty ? nil : $0 },
+            cwd: processJSON?.foreground?.cwd,
+            home: processJSON?.home,
+            programStatus: own.map { ProgramStatus(state: $0.state, app: $0.app) }
+        )
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, _ output: RexOutput) -> T? {
+        guard output.exitCode == 0 else { return nil }
+        return try? JSONDecoder().decode(type, from: Data(output.stdout.utf8))
+    }
+}
+
+// The JSON `rex` prints, as far as Kuzamil reads it.
+
+private struct LsJSON: Decodable {
+    struct Entry: Decodable, Sendable {
+        var session_id: String
+        var label: String?
+    }
+
+    var sessions: [Entry]
+}
+
+private struct InspectJSON: Decodable {
+    struct Window: Decodable, Sendable {
+        var window_id: String
+        var label: String?
+        var focused_block_id: String?
+    }
+
+    var label: String?
+    var windows: [Window]
+}
+
+private struct ProcessJSON: Decodable {
+    struct Foreground: Decodable {
+        var cwd: String?
+    }
+
+    var foreground: Foreground?
+    var home: String?
+}
+
+private struct TitleJSON: Decodable {
+    var title: String?
+}
+
+private struct ProgramStatusJSON: Decodable {
+    struct Record: Decodable {
+        var id: String?
+        var state: String
+        var app: String?
+    }
+
+    var records: [Record]
+}
+
+private extension Optional {
+    func asyncMap<U>(_ transform: (Wrapped) async throws -> U) async rethrows -> U? {
+        guard let self else { return nil }
+        return try await transform(self)
+    }
+}

@@ -8,7 +8,7 @@ public final class RexPlugin: Plugin {
     public let description = "Jump to Rex sessions and tabs"
     public let answersAtRoot = true
 
-    public let commands = [runInRex, askClaude, pickSession]
+    public let commands = [runInRex, askClaude, pickSession, tabsOfSession]
 
     private let runner: any RexRunner
     private let homeFolder: String
@@ -61,6 +61,11 @@ public final class RexPlugin: Plugin {
         switch action.id {
         case Self.goToSession.id:
             return await goTo(result)
+        case Self.showTabs.id:
+            return .enterScope(ScopeTarget(
+                pluginID: id, commandID: Self.tabsOfSession.id, parameters: [Self.sessionParameter: result.id],
+                parameterText: result.title
+            ))
         case Self.runInRexHere.id:
             guard let target = await state.target(of: result.id) else { return .stayOpen }
             var parameters = [Self.sessionParameter: target.session]
@@ -173,6 +178,9 @@ public final class RexPlugin: Plugin {
                     actions: .available(primary: runHere)
                 )
             }
+        case tabsOfSession.id:
+            guard let session = snapshot.sessions.first(where: { $0.id == scope.parameters[sessionParameter] }) else { return [] }
+            return session.tabs.map { tabResult($0, in: session) }
         case askClaude.id:
             guard !text.isEmpty else { return [] }
             await state.setRequest(Request(command: text, cwd: nil), for: askID)
@@ -259,8 +267,15 @@ public final class RexPlugin: Plugin {
 
     // MARK: Root Results
 
+    /// A session's ⌘↩: a Scope listing its tabs.
+    private static let tabsOfSession = Command(
+        id: "tabs", name: "Tabs", icon: .symbol(name: "rectangle.stack"), placeholder: "Search tabs…",
+        parameters: [sessionParameter], appearsAtRoot: false, kind: .entersScope
+    )
+
     private static let goToSession = Action(id: "go-to", label: "Go to Session")
     private static let goToTab = Action(id: "go-to", label: "Go to Tab")
+    private static let showTabs = Action(id: "show-tabs", label: "Show Tabs")
     private static let runInRexHere = Action(id: "run-in-rex-here", label: "Run in Rex…")
 
     /// Every session followed by its tabs; the Launcher does the matching. Panes stay out of the Root.
@@ -295,7 +310,7 @@ public final class RexPlugin: Plugin {
             title: session.label,
             subtitle: "Rex session · \(count) \(count == 1 ? "tab" : "tabs")",
             icon: .symbol(name: "rectangle.stack"),
-            actions: .available(primary: goToSession, secondary: [.option: runInRexHere])
+            actions: .available(primary: goToSession, secondary: [.command: showTabs, .option: runInRexHere])
         )
     }
 

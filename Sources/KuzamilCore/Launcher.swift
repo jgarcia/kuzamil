@@ -111,6 +111,7 @@ public final class Launcher {
     }
 
     @ObservationIgnored private let registry: PluginRegistry
+    @ObservationIgnored private let history: PickHistory
     @ObservationIgnored private var plugins: [any Plugin] = []
     /// Each Plugin's latest batch for the current query.
     @ObservationIgnored private var batches: [String: ResultBatch] = [:]
@@ -130,8 +131,10 @@ public final class Launcher {
         var selection: LauncherResult.ID?
     }
 
-    public init(registry: PluginRegistry) {
+    /// - Parameter history: what the Launcher learns picks into; in memory only unless given.
+    public init(registry: PluginRegistry, history: PickHistory = PickHistory()) {
         self.registry = registry
+        self.history = history
     }
 
     /// Opens the Launcher with an empty query. Settings (which Plugins are on) are re-read here.
@@ -257,6 +260,7 @@ public final class Launcher {
     /// Tab: enters the selected Command's Scope, if it's a Command that enters one.
     private func enterSelectedScope() {
         guard let selected = selectedResult, let command = selected.command, command.kind == .entersScope else { return }
+        history.record(selected.id, for: query)
         enter(ScopeTarget(pluginID: selected.pluginID, commandID: command.id))
     }
 
@@ -299,6 +303,7 @@ public final class Launcher {
             beeps += 1
             return
         }
+        history.record(selected.id, for: query)
         let summon = summonCount
         Task { [weak self] in
             let outcome: Outcome = switch selected.command {
@@ -344,7 +349,7 @@ public final class Launcher {
             let informational = answered.filter(\.result.isInformational)
             let selectable = answered.filter { !$0.result.isInformational }
             let keepsOrder = query.isEmpty || batch?.isPreOrdered == true
-            let ordered = keepsOrder ? selectable : KuzamilCore.rank(selectable, for: query)
+            let ordered = keepsOrder ? selectable : KuzamilCore.rank(selectable, for: query, history: history)
             results = Array((informational + ordered).prefix(maxResults))
         } else {
             // Informational Results aren't ranked: each Plugin's go directly below the first of its
@@ -356,7 +361,7 @@ public final class Launcher {
                 return plugin.commands.map { LauncherResult(pluginID: plugin.id, command: $0) }
                     + answered.filter { !$0.result.isInformational }
             }
-            results = Array(KuzamilCore.rank(candidates, for: query).flatMap { ranked -> [LauncherResult] in
+            results = Array(KuzamilCore.rank(candidates, for: query, history: history).flatMap { ranked -> [LauncherResult] in
                 guard ranked.command != nil, let notes = informational.removeValue(forKey: ranked.pluginID) else {
                     return [ranked]
                 }

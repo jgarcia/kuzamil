@@ -1,0 +1,102 @@
+/// An add-on that contributes Commands or Results to the Launcher. Plugins run in-process and
+/// answer queries asynchronously; the Launcher cancels a query's stream when it's superseded
+/// (ADR 0001).
+public protocol Plugin: AnyObject, Sendable {
+    /// Stable identifier, used for settings and pick history.
+    var id: String { get }
+    var displayName: String { get }
+    /// One line, shown next to the Plugin's on/off switch.
+    var description: String { get }
+    /// Every Plugin can be turned off except the built-in Kuzamil Plugin.
+    var canBeTurnedOff: Bool { get }
+    var commands: [Command] { get }
+    /// Whether the Plugin contributes Results at the Root (as opposed to only inside its Scopes).
+    var answersAtRoot: Bool { get }
+
+    /// Answers `query` with a stream of Result batches. Each batch replaces the Plugin's earlier
+    /// batch for the same query. The Launcher stops consuming (and the stream terminates) when
+    /// the query is superseded or the Launcher is dismissed.
+    func results(for query: Query) -> AsyncStream<ResultBatch>
+
+    /// Called on every on Plugin when the Launcher is summoned.
+    func summoned() async
+    /// Called on every on Plugin when the Launcher is dismissed.
+    func dismissed() async
+
+    /// Runs `action` on `result` (a Result this Plugin produced) and says what the Launcher does next.
+    func perform(_ result: Result, action: Action) async -> Outcome
+}
+
+extension Plugin {
+    public var canBeTurnedOff: Bool { true }
+    public var commands: [Command] { [] }
+    public func summoned() async {}
+    public func dismissed() async {}
+}
+
+/// What the user typed, and where: at the Root or inside one of the Plugin's Scopes.
+public struct Query: Hashable, Sendable {
+    public var text: String
+    /// Nil at the Root.
+    public var scope: ScopeTarget?
+
+    public init(text: String, scope: ScopeTarget? = nil) {
+        self.text = text
+        self.scope = scope
+    }
+}
+
+/// A Plugin's answer to a query, or part of it.
+public struct ResultBatch: Hashable, Sendable {
+    public var results: [Result]
+    /// The Plugin has already ordered these, so the Launcher keeps that order. Only honoured inside a Scope.
+    public var isPreOrdered: Bool
+
+    public init(_ results: [Result], isPreOrdered: Bool = false) {
+        self.results = results
+        self.isPreOrdered = isPreOrdered
+    }
+}
+
+/// A named entry a Plugin declares, picked either to run at once or to enter a Scope.
+public struct Command: Hashable, Sendable {
+    public enum Kind: Hashable, Sendable {
+        case runsAtOnce
+        case entersScope
+    }
+
+    public var id: String
+    public var name: String
+    public var icon: Icon?
+    /// Names of the parameters another Plugin's Action may pass when entering this Command's Scope.
+    public var parameters: [String]
+    public var kind: Kind
+
+    public init(id: String, name: String, icon: Icon? = nil, parameters: [String] = [], kind: Kind) {
+        self.id = id
+        self.name = name
+        self.icon = icon
+        self.parameters = parameters
+        self.kind = kind
+    }
+}
+
+/// A Command's Scope, possibly of another Plugin, already set up with parameter values.
+public struct ScopeTarget: Hashable, Sendable {
+    public var pluginID: String
+    public var commandID: String
+    public var parameters: [String: String]
+
+    public init(pluginID: String, commandID: String, parameters: [String: String] = [:]) {
+        self.pluginID = pluginID
+        self.commandID = commandID
+        self.parameters = parameters
+    }
+}
+
+/// What the Launcher does after a Plugin performs an Action.
+public enum Outcome: Hashable, Sendable {
+    case dismiss
+    case stayOpen
+    case enterScope(ScopeTarget)
+}

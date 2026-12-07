@@ -260,6 +260,7 @@ public final class Launcher {
     /// Tab: enters the selected Command's Scope, if it's a Command that enters one.
     private func enterSelectedScope() {
         guard let selected = selectedResult, let command = selected.command, command.kind == .entersScope else { return }
+        history.record(selected.id, for: query)
         enter(ScopeTarget(pluginID: selected.pluginID, commandID: command.id))
     }
 

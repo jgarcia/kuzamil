@@ -86,4 +86,53 @@ struct PickHistoryTests {
 
         #expect(try await titles(for: "note", in: launcher).first == first)
     }
+
+    @Test(arguments: [Launcher.Key.enter(), .tab])
+    func enteringACommandsScopeCountsAsAPick(key: Launcher.Key) async throws {
+        let filesCommand = command("files", "Files", kind: .entersScope)
+        let files = FakePlugin(id: "files", answersAtRoot: false, commands: [filesCommand])
+        let root = FakePlugin(id: "root", results: [result("fig", "Figma"), result("fil", "Filmora")])
+        let launcher = Launcher(registry: PluginRegistry([root, files]), history: makeHistory())
+        #expect(try await titles(for: "fi", in: launcher) == ["Figma", "Files", "Filmora"])
+
+        while launcher.selectedResult?.result.title != "Files" { launcher.handle(.down) }
+        launcher.handle(key)
+        try await eventually("entered Files") { launcher.breadcrumb == ["Files"] }
+
+        #expect(try await titles(for: "fi", in: launcher) == ["Files", "Figma", "Filmora"])
+    }
+
+    @Test func aRunAtOnceCommandCountsAsAPick() async throws {
+        let plugin = FakePlugin(results: [result("quiz", "Quizlet")], commands: [command("quit", "Quit Kuzamil")])
+        let launcher = Launcher(registry: PluginRegistry([plugin]), history: makeHistory())
+        #expect(try await titles(for: "qu", in: launcher) == ["Quizlet", "Quit Kuzamil"])
+
+        try await pick("Quit Kuzamil", for: "qu", in: launcher)
+
+        #expect(try await titles(for: "qu", in: launcher) == ["Quit Kuzamil", "Quizlet"])
+    }
+
+    @Test func aPickInsideAScopeIsLearned() async throws {
+        let filesCommand = command("files", "Files", kind: .entersScope)
+        let files = FakePlugin(
+            id: "files", answersAtRoot: false, results: [result("a", "report-a.pdf"), result("b", "report-b.pdf")],
+            commands: [filesCommand]
+        )
+        let launcher = Launcher(registry: PluginRegistry([files]), history: makeHistory())
+        func titlesInFiles(for text: String) async throws -> [String] {
+            launcher.summon()
+            launcher.setQuery("files")
+            try await eventually { launcher.selectedResult?.command != nil }
+            launcher.handle(.tab)
+            launcher.setQuery(text)
+            try await eventually { launcher.results.count == 2 }
+            return launcher.results.map(\.result.title)
+        }
+        #expect(try await titlesInFiles(for: "rep") == ["report-a.pdf", "report-b.pdf"])
+        launcher.handle(.down)
+        launcher.handle(.enter())
+        try await eventually { !launcher.isOpen }
+
+        #expect(try await titlesInFiles(for: "rep") == ["report-b.pdf", "report-a.pdf"])
+    }
 }

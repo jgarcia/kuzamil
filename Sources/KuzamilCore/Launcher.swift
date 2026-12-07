@@ -157,22 +157,14 @@ public final class Launcher {
     }
 
     private func rank() {
-        results = plugins.flatMap { plugin in
-            (batches[plugin.id]?.results ?? [])
-                .filter { matches($0, query) }
-                .map { LauncherResult(pluginID: plugin.id, result: $0) }
-        }
+        results = KuzamilCore.rank(plugins.flatMap { plugin in
+            (batches[plugin.id]?.results ?? []).map { LauncherResult(pluginID: plugin.id, result: $0) }
+        }, for: query)
         // Keep a selection the user moved to while it's still there; otherwise follow the top.
         if !(selectionMoved && selectedResult != nil) {
             selection = results.first { !$0.result.isInformational }?.id
             selectionMoved = false
         }
-    }
-
-    /// A simple case-insensitive substring match on the title or an extra match field.
-    /// Ranking tiers come later.
-    private func matches(_ result: Result, _ query: String) -> Bool {
-        ([result.title] + result.extraMatchFields).contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
     private func clearResults() {

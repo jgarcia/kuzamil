@@ -1,0 +1,58 @@
+import KuzamilCore
+import Testing
+
+/// How the Launcher ranks Results at the Root, driven through fake Plugins.
+@MainActor
+struct RankingTests {
+    /// Summons a Launcher over `plugins`, types `text`, and returns the titles it shows.
+    func titles(for text: String, from plugins: [FakePlugin]) async throws -> [String] {
+        let launcher = Launcher(registry: PluginRegistry(plugins))
+        launcher.summon()
+        launcher.setQuery(text)
+        try await eventually { !launcher.results.isEmpty }
+        try await settle()
+        return launcher.results.map(\.result.title)
+    }
+
+    func titles(for text: String, from results: [Result]) async throws -> [String] {
+        try await titles(for: text, from: [FakePlugin(results: results)])
+    }
+
+    @Test func exactBeatsPrefixBeatsWordStartBeatsSubstring() async throws {
+        let shown = try await titles(for: "code", from: [
+            result("substring", "Barcodes"),
+            result("word-start", "Visual Studio Code"),
+            result("prefix", "Codex"),
+            result("exact", "Code"),
+        ])
+
+        #expect(shown == ["Code", "Codex", "Visual Studio Code", "Barcodes"])
+    }
+
+    @Test func anExtraFieldHitRanksOneTierBelowTheSameHitOnTheTitle() async throws {
+        let shown = try await titles(for: "sandbox", from: [
+            Result(id: "extra-prefix", title: "zsh", extraMatchFields: ["other", "sandbox session"], actions: .informational),
+            result("title-word-start", "my sandbox notes"),
+            Result(id: "extra-exact", title: "fish", extraMatchFields: ["sandbox"], actions: .informational),
+            result("title-prefix", "sandboxes"),
+            Result(id: "extra-substring", title: "bash", extraMatchFields: ["mysandbox"], actions: .informational),
+            result("title-substring", "notsandboxed"),
+        ])
+
+        // Extra exact ties with title prefix, extra prefix with title word-start, and so on; the
+        // shorter title wins each tie. An extra substring ranks below every title hit.
+        #expect(shown == ["fish", "sandboxes", "zsh", "my sandbox notes", "notsandboxed", "bash"])
+    }
+
+    @Test func tiesGoToTheShorterTitleThenAlphabetically() async throws {
+        let shown = try await titles(for: "note", from: [
+            result("c", "Notes Pro"),
+            result("b", "Notebook"),
+            result("a", "Notes"),
+            result("d", "Notary"), // no match
+            result("e", "Noteapp"),
+        ])
+
+        #expect(shown == ["Notes", "Noteapp", "Notebook", "Notes Pro"])
+    }
+}

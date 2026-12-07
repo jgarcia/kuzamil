@@ -106,11 +106,15 @@ public struct ScopeTarget: Hashable, Sendable {
     public var pluginID: String
     public var commandID: String
     public var parameters: [String: String]
+    /// The parameter values as the user reads them, shown after the Command's name in the breadcrumb
+    /// ("Run in Rex · ~/Documents/Work").
+    public var parameterText: String?
 
-    public init(pluginID: String, commandID: String, parameters: [String: String] = [:]) {
+    public init(pluginID: String, commandID: String, parameters: [String: String] = [:], parameterText: String? = nil) {
         self.pluginID = pluginID
         self.commandID = commandID
         self.parameters = parameters
+        self.parameterText = parameterText
     }
 }
 

@@ -53,13 +53,19 @@ enum RexFixture {
     """
 
     /// `shownInApp`: whether the Rex app is attached to the session (the CLI asking is always attached).
+    /// `morePanes`: blocks besides the focused one, by window id, each with its label.
     static func inspect(
         _ session: String, _ label: String, active: String, windows: [(id: String, label: String, block: String)],
-        shownInApp: Bool = true
+        morePanes: [String: [(block: String, label: String)]] = [:], shownInApp: Bool = true
     ) -> String {
+        func blockJSON(_ block: String, _ label: String) -> String {
+            #"{"block_id":"\#(block)","label":"\#(label)","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","owner":"client:01a24230-62b4-7c0a-a1c5-f79954b5f938"}"#
+        }
         let windowsJSON = windows.map { w in
-            """
-            {"window_id":"\(w.id)","label":"\(w.label)","focused_block_id":"\(w.block)","layers":[{"layer_id":"layer:\(w.block.dropFirst(6))","kind":"tiled","bounds":[0,0,1,1],"layout":{"rect":[0,0,1,1],"block_id":"\(w.block)"},"blocks":[{"block_id":"\(w.block)","label":"shell","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","owner":"client:01a24230-62b4-7c0a-a1c5-f79954b5f938"}]}]}
+            let blocks = ([blockJSON(w.block, "shell")] + (morePanes[w.id] ?? []).map { blockJSON($0.block, $0.label) })
+                .joined(separator: ",")
+            return """
+            {"window_id":"\(w.id)","label":"\(w.label)","focused_block_id":"\(w.block)","layers":[{"layer_id":"layer:\(w.block.dropFirst(6))","kind":"tiled","bounds":[0,0,1,1],"layout":{"rect":[0,0,1,1],"block_id":"\(w.block)"},"blocks":[\(blocks)]}]}
             """
         }.joined(separator: ",")
         let app = #"{"client_id":"client:01a24230-62b4-7c0a-a1c5-f79954b5f938","info":{"kind":"app","platform":"macos","name":"Rex","version":"1.0.0"},"connection_state":"connected"}"#
@@ -89,6 +95,15 @@ enum RexFixture {
         {"records":[{"state":"\(state)","app":"claude-code","effective_app":"claude-code","updated_at":"2026-12-07T15:17:38.708159-06:00","owner":{"pid":30904,"name":"2.1.337"}},{"id":"a243bc2ba442805be","state":"idle","app":"claude-code","effective_app":"claude-code","title":"A subagent","updated_at":"2026-12-07T15:17:35.800219-06:00","owner":{"pid":30904,"name":"2.1.337"}}]}
         """
     }
+
+    /// A second pane in the Claude tab, tailing a log.
+    static let logsBlock = "block:01a236c4-fd52-760e-a815-0000000000aa"
+
+    /// twilight-lagoon with the logs pane split off the Claude pane.
+    static let inspectWithLogsPane = inspect(lagoon, "twilight-lagoon", active: claudeTab, windows: [
+        (shellTab, "Window 922ba9ab", shellBlock),
+        (claudeTab, "Window d0ef4d49", claudeBlock),
+    ], morePanes: [claudeTab: [(logsBlock, "logs")]])
 
     static let newTab = "window:01a25300-4444-7000-8000-000000000004"
     static let newBlock = "block:01a25300-5555-7000-8000-000000000005"

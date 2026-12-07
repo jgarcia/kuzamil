@@ -58,8 +58,13 @@ public final class Launcher {
     /// The Scopes entered, outermost first. Empty at the Root.
     public private(set) var scopes: [Scope] = []
 
-    /// The breadcrumb under the field: the title of each Scope entered, outermost first.
-    public var breadcrumb: [String] { scopes.map(\.title) }
+    /// The breadcrumb under the field: the title of each Scope entered, outermost first, followed by
+    /// its parameter text if it was entered with some ("Run in Rex · ~/Documents/Work").
+    public var breadcrumb: [String] {
+        scopes.map { scope in
+            [scope.title, scope.target.parameterText].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
 
     /// The icon at the start of the search field: the current Scope's, or a magnifying glass at the Root.
     public var fieldIcon: Icon { scopes.last?.icon ?? .symbol(name: "magnifyingglass") }

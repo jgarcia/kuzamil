@@ -100,6 +100,19 @@ struct RexPluginTests {
         #expect(results.allSatisfy { $0.badge == nil })
     }
 
+    @Test func whenRexIsNotFoundTheOnlyResultIsAnInformationalOneSayingSo() async throws {
+        let plugin = RexPlugin(runner: FakeRexRunner(installed: false))
+
+        await plugin.summoned()
+        let results = await rootResults(plugin, "rex")
+
+        let info = try #require(results.first)
+        #expect(results.count == 1)
+        #expect(info.isInformational)
+        #expect(info.title == "Rex not found")
+        #expect(info.subtitle == "Install Rex to see its sessions and tabs here")
+    }
+
     // MARK: Going to a session or tab
 
     func goTo(_ id: String, rex: FakeRexRunner, fronted: FrontingRecorder) async throws -> (Outcome, [[String]]) {

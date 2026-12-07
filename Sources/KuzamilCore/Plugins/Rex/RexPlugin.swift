@@ -69,12 +69,20 @@ public final class RexPlugin: Plugin {
 
     /// Every session followed by its tabs; the Launcher does the matching. Panes stay out of the Root.
     private static func results(from snapshot: RexSnapshot?, remoteControlOff: Bool) -> [Result] {
-        guard let snapshot else { return [] }
+        guard let snapshot else { return [notFoundResult] }
         let info = remoteControlOff ? [remoteControlOffResult] : []
         return info + snapshot.sessions.flatMap { session in
             [sessionResult(session)] + session.tabs.map { tabResult($0, in: session) }
         }
     }
+
+    private static let notFoundResult = Result(
+        id: "rex-not-found",
+        title: "Rex not found",
+        subtitle: "Install Rex to see its sessions and tabs here",
+        icon: .symbol(name: "exclamationmark.triangle"),
+        actions: .informational
+    )
 
     private static let remoteControlOffResult = Result(
         id: "remote-control-off",

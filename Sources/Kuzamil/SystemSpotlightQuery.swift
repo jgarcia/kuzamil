@@ -117,7 +117,9 @@ private final class MetadataSearch {
             else { continue }
             let name = item.value(forAttribute: NSMetadataItemFSNameKey) as? String ?? (path as NSString).lastPathComponent
             let lastUsed = item.value(forAttribute: NSMetadataItemLastUsedDateKey) as? Date
-            items.append(SpotlightItem(path: path, name: name, lastUsed: lastUsed))
+            // A package (an app, a .pages document) has its own content type, so it counts as a file.
+            let isFolder = item.value(forAttribute: NSMetadataItemContentTypeKey) as? String == "public.folder"
+            items.append(SpotlightItem(path: path, name: name, lastUsed: lastUsed, isFolder: isFolder))
         }
         complete(with: items)
     }

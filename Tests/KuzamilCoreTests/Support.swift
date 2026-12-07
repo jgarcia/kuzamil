@@ -12,6 +12,7 @@ final class FakePlugin: Plugin, @unchecked Sendable {
     private let lock = NSLock()
     private var _respond: @Sendable (Query, AsyncStream<ResultBatch>.Continuation) -> Void
     private var _outcome: Outcome = .dismiss
+    private var _performDelay: Duration = .zero
     private var _performed: [(resultID: String, actionID: String)] = []
     private var _events: [String] = []
     private var _terminatedQueries: [String] = []
@@ -37,6 +38,12 @@ final class FakePlugin: Plugin, @unchecked Sendable {
         set { lock.withLock { _outcome = newValue } }
     }
 
+    /// How long `perform` takes before returning its outcome.
+    var performDelay: Duration {
+        get { lock.withLock { _performDelay } }
+        set { lock.withLock { _performDelay = newValue } }
+    }
+
     var performed: [(resultID: String, actionID: String)] { lock.withLock { _performed } }
     /// "summoned" / "dismissed", in order.
     var events: [String] { lock.withLock { _events } }
@@ -58,10 +65,12 @@ final class FakePlugin: Plugin, @unchecked Sendable {
     func dismissed() async { lock.withLock { _events.append("dismissed") } }
 
     func perform(_ result: Result, action: Action) async -> Outcome {
-        lock.withLock {
+        let delay = lock.withLock {
             _performed.append((result.id, action.id))
-            return _outcome
+            return _performDelay
         }
+        try? await Task.sleep(for: delay)
+        return outcome
     }
 }
 

@@ -13,11 +13,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installHiddenEditMenu()
         let registry = PluginRegistry([AppsPlugin(catalog: SystemAppCatalog())])
-        let controller = LauncherWindowController(launcher: Launcher(registry: registry))
-        self.controller = controller
+        let launcher = Launcher(registry: registry)
+        controller = LauncherWindowController(launcher: launcher)
         // Carbon hot keys under the hood: no Accessibility or Input Monitoring permission needed.
-        KeyboardShortcuts.onKeyDown(for: .toggleLauncher) { [weak controller] in
-            controller?.toggle()
+        KeyboardShortcuts.onKeyDown(for: .toggleLauncher) { [weak launcher] in
+            launcher?.toggle()
         }
     }
 }

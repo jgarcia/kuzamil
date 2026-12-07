@@ -26,10 +26,6 @@ final class LauncherWindowController {
         observe()
     }
 
-    func toggle() {
-        launcher.isOpen ? launcher.dismiss() : launcher.summon()
-    }
-
     // MARK: Following the engine
 
     /// Re-runs whenever the engine's open state or Result count changes.

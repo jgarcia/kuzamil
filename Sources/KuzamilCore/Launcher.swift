@@ -47,6 +47,8 @@ public final class Launcher {
     /// Whether the user moved the selection since the query last changed.
     @ObservationIgnored private var selectionMoved = false
     @ObservationIgnored private var hooks: Task<Void, Never>?
+    /// Counts summons, so an Action still running from an earlier one can't act on this one.
+    @ObservationIgnored private var summonCount = 0
 
     public init(registry: PluginRegistry) {
         self.registry = registry
@@ -55,7 +57,8 @@ public final class Launcher {
     /// Opens the Launcher with an empty query. Settings (which Plugins are on) are re-read here.
     public func summon() {
         guard !isOpen else { return }
-        plugins = registry.onPlugins()
+        plugins = registry.turnedOnPlugins()
+        summonCount += 1
         isOpen = true
         query = ""
         clearResults()
@@ -70,7 +73,7 @@ public final class Launcher {
         runHooks { await $0.dismissed() }
     }
 
-    /// Calls `hook` on every on Plugin, after any earlier hooks have finished, so a Plugin always
+    /// Calls `hook` on every turned-on Plugin, after any earlier hooks have finished, so a Plugin always
     /// sees summoned and dismissed in order.
     private func runHooks(_ hook: @escaping @Sendable (any Plugin) async -> Void) {
         let previous = hooks
@@ -123,14 +126,15 @@ public final class Launcher {
               let action = selected.result.action(for: modifier),
               let plugin = plugins.first(where: { $0.id == selected.pluginID })
         else { return }
+        let summon = summonCount
         Task { [weak self] in
             let outcome = await plugin.perform(selected.result, action: action)
-            self?.apply(outcome)
+            self?.apply(outcome, summon: summon)
         }
     }
 
-    private func apply(_ outcome: Outcome) {
-        guard isOpen else { return }
+    private func apply(_ outcome: Outcome, summon: Int) {
+        guard isOpen, summon == summonCount else { return }
         switch outcome {
         case .dismiss: dismiss()
         case .stayOpen: break

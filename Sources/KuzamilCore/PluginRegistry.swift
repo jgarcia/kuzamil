@@ -10,8 +10,8 @@ public struct PluginRegistry: Sendable {
         self.isTurnedOn = isTurnedOn
     }
 
-    /// The Plugins that are on right now, in registry order.
-    public func onPlugins() -> [any Plugin] {
+    /// The Plugins that are turned on right now, in registry order.
+    public func turnedOnPlugins() -> [any Plugin] {
         all.filter { !$0.canBeTurnedOff || isTurnedOn($0.id) }
     }
 }

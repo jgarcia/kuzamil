@@ -160,6 +160,24 @@ struct LauncherTests {
         #expect(plugin.events == ["summoned", "dismissed"])
     }
 
+    @Test func aSlowActionFromAnEarlierSummonDoesNotDismissTheLauncherSummonedSince() async throws {
+        let plugin = FakePlugin(results: [result("one", "a one")])
+        plugin.outcome = .dismiss
+        plugin.performDelay = .milliseconds(100)
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+        launcher.summon()
+        launcher.setQuery("a")
+        try await eventually { !launcher.results.isEmpty }
+
+        launcher.handle(.enter())
+        try await eventually { !plugin.performed.isEmpty }
+        launcher.handle(.escape)
+        launcher.summon()
+        try await Task.sleep(for: .milliseconds(200))
+
+        #expect(launcher.isOpen)
+    }
+
     @Test func theLauncherStaysOpenWhenThePluginSaysSo() async throws {
         let plugin = FakePlugin(results: [result("one", "a one")])
         plugin.outcome = .stayOpen

@@ -18,9 +18,9 @@ public protocol Plugin: AnyObject, Sendable {
     /// the query is superseded or the Launcher is dismissed.
     func results(for query: Query) -> AsyncStream<ResultBatch>
 
-    /// Called on every on Plugin when the Launcher is summoned.
+    /// Called on every turned-on Plugin when the Launcher is summoned.
     func summoned() async
-    /// Called on every on Plugin when the Launcher is dismissed.
+    /// Called on every turned-on Plugin when the Launcher is dismissed.
     func dismissed() async
 
     /// Runs `action` on `result` (a Result this Plugin produced) and says what the Launcher does next.

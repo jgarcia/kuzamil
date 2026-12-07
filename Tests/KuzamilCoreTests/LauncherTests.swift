@@ -15,7 +15,7 @@ struct LauncherTests {
     }
 
     @Test func resultsMatchTheQueryAsACaseInsensitiveSubstringOfTheTitleOrAnExtraField() async throws {
-        let tab = Result(id: "tab", title: "zsh", extraMatchFields: ["sandbox session"], actions: .informational)
+        let tab = Result(id: "tab", title: "zsh", extraMatchFields: ["sandbox session"], actions: .available(primary: Action(id: "open", label: "Open")))
         let plugin = FakePlugin(results: [result("safari", "Safari"), result("calendar", "Calendar"), result("notes", "Notes"), tab])
         let launcher = Launcher(registry: PluginRegistry([plugin]))
 
@@ -169,11 +169,8 @@ struct LauncherTests {
     }
 
     @Test func downAndUpMoveTheSelectionWrappingAndSkippingInformationalResults() async throws {
-        let plugin = FakePlugin(results: [result("one", "a one"), informational("info", "a note"), result("two", "a two")])
-        let launcher = Launcher(registry: PluginRegistry([plugin]))
-        launcher.summon()
-        launcher.setQuery("a")
-        try await eventually { !launcher.results.isEmpty }
+        let (launcher, _) = try await launcherInScope([result("one", "a one"), informational("info", "a note"), result("two", "a two")])
+        #expect(launcher.results.map(\.result.id) == ["info", "one", "two"])
 
         var seen: [String?] = []
         for key in [Launcher.Key.down, .down, .up, .up] {
@@ -308,13 +305,10 @@ struct LauncherTests {
     }
 
     @Test func clickingAnInformationalRowDoesNothing() async throws {
-        let plugin = FakePlugin(results: [result("one", "a one"), informational("info", "a note")])
-        let launcher = Launcher(registry: PluginRegistry([plugin]))
-        launcher.summon()
-        launcher.setQuery("a")
+        let (launcher, plugin) = try await launcherInScope([result("one", "a one"), informational("info", "a note")])
         try await eventually { launcher.results.count == 2 }
 
-        launcher.click(launcher.results[1].id)
+        launcher.click(launcher.results[0].id)
         try await settle()
 
         #expect(plugin.performed.isEmpty)
@@ -373,11 +367,7 @@ struct LauncherTests {
     }
 
     @Test func returnWithNothingSelectedDoesNothing() async throws {
-        let plugin = FakePlugin(results: [informational("info", "a note")])
-        let launcher = Launcher(registry: PluginRegistry([plugin]))
-        launcher.summon()
-        launcher.setQuery("a")
-        try await eventually { !launcher.results.isEmpty }
+        let (launcher, plugin) = try await launcherInScope([informational("info", "a note")])
 
         launcher.handle(.enter())
         try await settle()

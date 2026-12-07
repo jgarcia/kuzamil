@@ -98,7 +98,7 @@ struct SecondaryActionTests {
     // MARK: ⌘1–9
 
     @Test func commandNumberRunsThePrimaryActionOfTheNthSelectableResultSkippingInformationalOnes() async throws {
-        let (launcher, plugin) = try await launcher([
+        let (launcher, plugin) = try await launcherInScope([
             result("one", "a one", secondary: [.command: reveal]),
             informational("info", "a"),
             result("two", "a two"),
@@ -115,7 +115,7 @@ struct SecondaryActionTests {
     }
 
     @Test func commandNumberBeyondTheSelectableResultsDoesNothing() async throws {
-        let (launcher, plugin) = try await launcher([result("one", "a one"), informational("info", "a note")])
+        let (launcher, plugin) = try await launcherInScope([result("one", "a one"), informational("info", "a note")])
 
         launcher.handle(.number(2))
         try await settle()
@@ -126,7 +126,7 @@ struct SecondaryActionTests {
 
     @Test func keycapsNumberTheFirstNineSelectableResultsOnlyWhileCommandIsHeld() async throws {
         let many = (1...11).map { result("r\($0)", "a \($0)") }
-        let (launcher, _) = try await launcher([informational("info", "a")] + many)
+        let (launcher, _) = try await launcherInScope([informational("info", "a")] + many)
 
         let resting = launcher.keycaps
         launcher.hold(.option)

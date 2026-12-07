@@ -334,21 +334,39 @@ public final class Launcher {
     }
 
     private func receive(_ batch: ResultBatch, from pluginID: String) {
+        // A Plugin may only order its own Results inside a Scope; at the Root they're ranked together.
+        guard !batch.isPreOrdered || !scopes.isEmpty else { return }
         batches[pluginID] = batch
         rank()
     }
 
     private func rank() {
         if let scope = scopes.last {
-            // Only the Scope's Plugin answers, and an empty query keeps the Plugin's own order.
-            let answered = (batches[scope.target.pluginID]?.results ?? [])
-                .map { LauncherResult(pluginID: scope.target.pluginID, result: $0) }
-            results = query.isEmpty ? Array(answered.prefix(maxResults)) : KuzamilCore.rank(answered, for: query, history: history)
+            // Only the Scope's Plugin answers. Its informational Results always show, first. A pre-ordered
+            // batch, or any batch for an empty query, keeps the Plugin's own order.
+            let batch = batches[scope.target.pluginID]
+            let answered = (batch?.results ?? []).map { LauncherResult(pluginID: scope.target.pluginID, result: $0) }
+            let informational = answered.filter(\.result.isInformational)
+            let selectable = answered.filter { !$0.result.isInformational }
+            let keepsOrder = query.isEmpty || batch?.isPreOrdered == true
+            let ordered = keepsOrder ? selectable : KuzamilCore.rank(selectable, for: query, history: history)
+            results = Array((informational + ordered).prefix(maxResults))
         } else {
-            results = KuzamilCore.rank(plugins.flatMap { plugin in
-                plugin.commands.map { LauncherResult(pluginID: plugin.id, command: $0) }
-                    + (batches[plugin.id]?.results ?? []).map { LauncherResult(pluginID: plugin.id, result: $0) }
-            }, for: query, history: history)
+            // Informational Results aren't ranked: each Plugin's go directly below the first of its
+            // Commands that matches, and don't show if none does.
+            var informational: [String: [LauncherResult]] = [:]
+            let candidates = plugins.flatMap { plugin in
+                let answered = (batches[plugin.id]?.results ?? []).map { LauncherResult(pluginID: plugin.id, result: $0) }
+                informational[plugin.id] = answered.filter(\.result.isInformational)
+                return plugin.commands.map { LauncherResult(pluginID: plugin.id, command: $0) }
+                    + answered.filter { !$0.result.isInformational }
+            }
+            results = Array(KuzamilCore.rank(candidates, for: query, history: history).flatMap { ranked -> [LauncherResult] in
+                guard ranked.command != nil, let notes = informational.removeValue(forKey: ranked.pluginID) else {
+                    return [ranked]
+                }
+                return [ranked] + notes
+            }.prefix(maxResults))
         }
         // Keep a selection the user moved to while it's still there; otherwise follow the top.
         if !(selectionMoved && selectedResult != nil) {

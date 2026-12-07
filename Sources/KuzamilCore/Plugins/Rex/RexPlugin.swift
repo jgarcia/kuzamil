@@ -8,10 +8,13 @@ public final class RexPlugin: Plugin {
     public let answersAtRoot = true
 
     private let runner: any RexRunner
+    private let bringRexToFront: @Sendable () async -> Void
     private let state = State()
 
-    public init(runner: any RexRunner) {
+    /// - Parameter bringRexToFront: activates the Rex app (an AppKit job, so the app supplies it).
+    public init(runner: any RexRunner, bringRexToFront: @escaping @Sendable () async -> Void = {}) {
         self.runner = runner
+        self.bringRexToFront = bringRexToFront
     }
 
     /// Refreshes the snapshot once per summon; typing then filters it without running `rex` again.
@@ -29,27 +32,57 @@ public final class RexPlugin: Plugin {
         return AsyncStream { continuation in
             let task = Task {
                 let snapshot = await state.snapshot(using: runner)
-                continuation.yield(ResultBatch(Self.results(from: snapshot)))
+                let remoteControlOff = await state.remoteControlOff
+                continuation.yield(ResultBatch(Self.results(from: snapshot, remoteControlOff: remoteControlOff)))
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
         }
     }
 
+    /// ↩ selects the session in the Rex app (`do session.select`, which needs Remote Control), focuses
+    /// the tab, fronts Rex and dismisses.
     public func perform(_ result: Result, action: Action) async -> Outcome {
-        .dismiss
+        guard action.id == Self.goToSession.id,
+              let target = await state.target(of: result.id)
+        else { return .stayOpen }
+        do {
+            let select = try await runner.run(["do", "session.select", "session_id=\(target.session)"])
+            guard select.exitCode == 0 else {
+                // The app refuses client actions while Remote Control is off.
+                await state.setRemoteControlOff(true)
+                return .stayOpen
+            }
+            await state.setRemoteControlOff(false)
+            if let tab = target.tab {
+                _ = try await runner.run(["focus", "-s", target.session, tab])
+            }
+        } catch {
+            return .stayOpen
+        }
+        await bringRexToFront()
+        return .dismiss
     }
 
     private static let goToSession = Action(id: "go-to", label: "Go to Session")
     private static let goToTab = Action(id: "go-to", label: "Go to Tab")
 
     /// Every session followed by its tabs; the Launcher does the matching. Panes stay out of the Root.
-    private static func results(from snapshot: RexSnapshot?) -> [Result] {
+    private static func results(from snapshot: RexSnapshot?, remoteControlOff: Bool) -> [Result] {
         guard let snapshot else { return [] }
-        return snapshot.sessions.flatMap { session in
+        let info = remoteControlOff ? [remoteControlOffResult] : []
+        return info + snapshot.sessions.flatMap { session in
             [sessionResult(session)] + session.tabs.map { tabResult($0, in: session) }
         }
     }
+
+    private static let remoteControlOffResult = Result(
+        id: "remote-control-off",
+        title: "Rex Remote Control is off",
+        subtitle: "Turn on Remote Control in Rex Settings under General to jump to sessions and tabs",
+        icon: .symbol(name: "exclamationmark.triangle"),
+        actions: .informational
+    )
 
     private static func sessionResult(_ session: RexSnapshot.Session) -> Result {
         let count = session.tabs.count
@@ -101,6 +134,8 @@ public final class RexPlugin: Plugin {
         /// Whether `loading` belongs to the current summon. A query can arrive before the summoned
         /// hook, so whichever comes first starts the refresh.
         private var isFresh = false
+        /// Learnt when the Rex app refuses `session.select`; cleared when it accepts one.
+        private(set) var remoteControlOff = false
 
         func refreshIfStale(using runner: any RexRunner) {
             guard !isFresh else { return }
@@ -115,6 +150,20 @@ public final class RexPlugin: Plugin {
         func snapshot(using runner: any RexRunner) async -> RexSnapshot? {
             refreshIfStale(using: runner)
             return await loading?.value ?? nil
+        }
+
+        func setRemoteControlOff(_ off: Bool) {
+            remoteControlOff = off
+        }
+
+        /// The session (and tab, for a tab) a Root Result stands for, from the latest snapshot.
+        func target(of resultID: String) async -> (session: String, tab: String?)? {
+            guard let snapshot = await loading?.value else { return nil }
+            for session in snapshot.sessions {
+                if session.id == resultID { return (session.id, nil) }
+                if let tab = session.tabs.first(where: { $0.id == resultID }) { return (session.id, tab.id) }
+            }
+            return nil
         }
     }
 }

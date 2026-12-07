@@ -28,6 +28,14 @@ final class FakeRexRunner: RexRunner, @unchecked Sendable {
     }
 }
 
+/// Counts how often the Rex Plugin brought Rex to the front.
+final class FrontingRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _count = 0
+    var count: Int { lock.withLock { _count } }
+    func record() { lock.withLock { _count += 1 } }
+}
+
 /// JSON recorded from `rex 0.1.0-preview.20`, trimmed to the fields that matter and reshaped into two
 /// sessions: twilight-lagoon (a tab running Claude, and a plain shell tab) and api-server (one tab).
 enum RexFixture {

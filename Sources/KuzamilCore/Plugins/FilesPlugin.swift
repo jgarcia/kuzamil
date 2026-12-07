@@ -64,11 +64,13 @@ public final class FilesPlugin: Plugin {
     private static let reveal = Action(id: "reveal", label: "Reveal in Finder")
     private static let copyPath = Action(id: "copy-path", label: "Copy Path")
     /// ⌃↩ on a file: Run in Rex, working in the file's folder.
-    private static let runInRexInParent = Action(id: "run-in-rex-in-parent", label: "Run in Rex…", handsOffTo: rexPluginID)
+    private static let runInRexInParent = Action(
+        id: "run-in-rex-in-parent", label: "Run in Rex…", handsOffTo: RexPlugin.pluginID
+    )
     /// ⌃↩ on a folder: Run in Rex, working in the folder itself.
-    private static let runInRexInFolder = Action(id: "run-in-rex-in-folder", label: "Run in Rex…", handsOffTo: rexPluginID)
-    private static let rexPluginID = "rex"
-    private static let runInRexCommandID = "run-in-rex"
+    private static let runInRexInFolder = Action(
+        id: "run-in-rex-in-folder", label: "Run in Rex…", handsOffTo: RexPlugin.pluginID
+    )
 
     public let commands = [files]
     private let spotlight: any SpotlightQuery
@@ -161,14 +163,10 @@ public final class FilesPlugin: Plugin {
     /// Hands off to the Rex Plugin's Run in Rex, working in `folder`.
     private func runInRex(in folder: String) -> Outcome {
         .enterScope(ScopeTarget(
-            pluginID: Self.rexPluginID, commandID: Self.runInRexCommandID, parameters: ["cwd": folder],
-            parameterText: Self.abbreviate(folder, home: homeFolder)
+            pluginID: RexPlugin.pluginID, commandID: RexPlugin.runInRexCommandID,
+            parameters: [RexPlugin.workingDirectoryParameter: folder],
+            parameterText: abbreviatingHome(folder, home: homeFolder)
         ))
-    }
-
-    /// `path` with the home folder written as `~`.
-    private static func abbreviate(_ path: String, home: String) -> String {
-        path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }
 
     /// The name contains the query anywhere, ignoring case and accents.
@@ -203,7 +201,7 @@ public final class FilesPlugin: Plugin {
         return Result(
             id: item.path,
             title: item.name,
-            subtitle: abbreviate(parent, home: home),
+            subtitle: abbreviatingHome(parent, home: home),
             icon: .fileIcon(path: item.path),
             actions: .available(primary: open, secondary: [
                 .command: reveal, .option: copyPath, .control: item.isFolder ? runInRexInFolder : runInRexInParent,

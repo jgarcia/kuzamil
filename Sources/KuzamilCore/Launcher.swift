@@ -37,6 +37,12 @@ public final class Launcher {
     /// layer plays the system beep when it changes.
     public private(set) var beeps = 0
 
+    /// The ⌘-number keycaps (1–9) on the first nine selectable Results, shown only while ⌘ is held.
+    public var keycaps: [LauncherResult.ID: Int] {
+        guard heldModifier == .command else { return [:] }
+        return Dictionary(uniqueKeysWithValues: selectable.prefix(9).enumerated().map { ($1.id, $0 + 1) })
+    }
+
     /// What the selected row says ↩ would do with the held modifier. Nil with nothing selected.
     public var actionHint: ActionHint? {
         selectedResult?.result.actionHint(holding: heldModifier)
@@ -53,6 +59,8 @@ public final class Launcher {
         case down
         /// ↩, with the modifier held (if any) choosing a secondary Action.
         case enter(Modifier? = nil)
+        /// ⌘1–9: runs the primary Action of the nth selectable Result.
+        case number(Int)
         case escape
     }
 
@@ -86,6 +94,7 @@ public final class Launcher {
         guard isOpen else { return }
         isOpen = false
         query = ""
+        heldModifier = nil // its release may come while the Launcher is hidden
         clearResults()
         runHooks { await $0.dismissed() }
     }
@@ -134,8 +143,23 @@ public final class Launcher {
         case .up: moveSelection(by: -1)
         case .down: moveSelection(by: 1)
         case let .enter(modifier): runSelected(modifier)
+        case let .number(n): runNumbered(n)
         case .escape: dismiss()
         }
+    }
+
+    /// The Results that can be selected, in displayed order.
+    private var selectable: [LauncherResult] {
+        results.filter { !$0.result.isInformational }
+    }
+
+    /// ⌘`n`: selects the nth selectable Result and runs its primary Action.
+    private func runNumbered(_ n: Int) {
+        guard (1...9).contains(n), n <= selectable.count else { return }
+        let target = selectable[n - 1]
+        selection = target.id
+        selectionMoved = true
+        run(target, nil)
     }
 
     /// The user pressed or released modifiers: `modifier` is the one now held (nil for none).

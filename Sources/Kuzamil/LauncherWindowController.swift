@@ -33,6 +33,8 @@ final class LauncherWindowController {
     /// an earlier one never moves or hides the window.
     private var generation = 0
     private var summons = 0
+    /// The engine's beep count last seen, so each new beep plays once.
+    private var beeps = 0
 
     init(launcher: Launcher) {
         self.launcher = launcher
@@ -41,8 +43,13 @@ final class LauncherWindowController {
         })
         hosting.sizingOptions = [] // the controller sizes the window, never SwiftUI
         panel.contentView = hosting
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.panel, let key = Self.key(for: event) else { return event }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            guard let self, event.window === self.panel else { return event }
+            if event.type == .flagsChanged {
+                self.launcher.hold(Modifier.held(in: Self.modifiers(event.modifierFlags)))
+                return event
+            }
+            guard let key = Self.key(for: event) else { return event }
             // Keys the engine leaves alone (⌫ with text in the field) go on to the field.
             return self.launcher.handle(key) ? nil : event
         }
@@ -56,13 +63,19 @@ final class LauncherWindowController {
 
     // MARK: Following the engine
 
-    /// Re-runs whenever the engine's open state, Result count or Scope depth changes.
+    /// Re-runs whenever the engine's open state, Result count, Scope depth or beep count changes.
     private func observe() {
-        let (isOpen, layout) = withObservationTracking {
-            (launcher.isOpen, LauncherView.Layout(rows: launcher.results.count, hasBreadcrumb: !launcher.scopes.isEmpty))
+        let (isOpen, layout, beeps) = withObservationTracking {
+            (
+                launcher.isOpen,
+                LauncherView.Layout(rows: launcher.results.count, hasBreadcrumb: !launcher.scopes.isEmpty),
+                launcher.beeps
+            )
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
         }
+        if beeps > self.beeps { NSSound.beep() }
+        self.beeps = beeps
         if isOpen, !isShown {
             show(layout)
         } else if !isOpen, isShown {

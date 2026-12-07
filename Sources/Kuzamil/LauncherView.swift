@@ -51,14 +51,20 @@ struct LauncherView: View {
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(spacing: 0) {
                             ForEach(launcher.results) { item in
+                                let isSelected = item.id == launcher.selection
                                 ResultRow(
                                     item: item,
                                     pluginName: launcher.pluginName(of: item),
-                                    isSelected: item.id == launcher.selection
+                                    isSelected: isSelected,
+                                    actionHint: isSelected ? launcher.actionHint : nil,
+                                    keycap: launcher.keycaps[item.id]
                                 )
                                 .id(item.id)
                                 .contentShape(Rectangle())
-                                .onTapGesture { launcher.click(item.id) }
+                                .onTapGesture {
+                                    let held = LauncherWindowController.modifiers(NSEvent.modifierFlags)
+                                    launcher.click(item.id, modifier: Modifier.held(in: held))
+                                }
                             }
                         }
                     }
@@ -102,6 +108,9 @@ private struct ResultRow: View {
     let item: LauncherResult
     let pluginName: String?
     let isSelected: Bool
+    let actionHint: ActionHint?
+    /// The ⌘-number shown while ⌘ is held, if this row has one.
+    let keycap: Int?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -120,11 +129,19 @@ private struct ResultRow: View {
                 }
             }
             Spacer(minLength: 8)
-            if !isSelected, let pluginName {
+            if let badge = item.result.badge {
+                BadgeLabel(badge: badge)
+            }
+            if let actionHint {
+                ActionHintView(hint: actionHint)
+            } else if !isSelected, let pluginName {
                 Text(pluginName)
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.3))
                     .lineLimit(1)
+            }
+            if let keycap {
+                Text("⌘\(keycap)").keycap().foregroundStyle(.white.opacity(0.5))
             }
         }
         .padding(.horizontal, 12)
@@ -132,6 +149,63 @@ private struct ResultRow: View {
         .background(isSelected ? Color.white.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .padding(.horizontal, 6)
         .opacity(item.result.isInformational ? 0.7 : 1)
+    }
+}
+
+/// What ↩ would do on the selected row: "Go to tab ↩" plus faint glyphs for the modifiers with
+/// Actions, the held modifier's Action ("Reveal in Finder ⌘↩"), or "no ⌥ Action".
+private struct ActionHintView: View {
+    let hint: ActionHint
+
+    var body: some View {
+        Group {
+            switch hint {
+            case let .action(label, key, modifiersWithActions):
+                HStack(spacing: 6) {
+                    Text(label).foregroundStyle(.white.opacity(0.9))
+                    Text(key).keycap()
+                    if !modifiersWithActions.isEmpty {
+                        Text(modifiersWithActions.map(\.symbol).joined()).foregroundStyle(.white.opacity(0.35))
+                    }
+                }
+            case let .noAction(modifier):
+                Text("no \(modifier.symbol) Action").foregroundStyle(.white.opacity(0.35))
+            }
+        }
+        .font(.system(size: 12))
+        .lineLimit(1)
+    }
+}
+
+extension Text {
+    func keycap() -> some View {
+        font(.system(size: 11, weight: .medium, design: .rounded))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+/// A small coloured label, such as Claude's state on a Rex tab.
+private struct BadgeLabel: View {
+    let badge: StateBadge
+
+    var body: some View {
+        Text(badge.label)
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .foregroundStyle(color)
+            .background(color.opacity(0.18), in: Capsule())
+    }
+
+    private var color: Color {
+        switch badge.tone {
+        case .working: .orange
+        case .blocked: .yellow
+        case .done: .green
+        case .neutral: .secondary
+        }
     }
 }
 

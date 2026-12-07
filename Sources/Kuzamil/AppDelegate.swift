@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let registry = PluginRegistry([
             AppsPlugin(catalog: SystemAppCatalog()),
             FilesPlugin(spotlight: SystemSpotlightQuery(), workspace: SystemFileWorkspace(), homeFolder: NSHomeDirectory()),
+            RexPlugin(runner: ProcessRexRunner(), bringRexToFront: bringRexToFront),
             KuzamilPlugin(app: SystemKuzamilApp(settings: settings)),
         ])
         let launcher = Launcher(registry: registry)
@@ -40,6 +41,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         launcher?.dismiss()
         settings.show()
     }
+}
+
+/// Brings the Rex app to the front (or launches it).
+@Sendable
+private func bringRexToFront() async {
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.superlogical.rex") else { return }
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.activates = true
+    _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
 }
 
 /// The app never shows a menu bar, but key equivalents still go through the main menu, so this

@@ -71,6 +71,24 @@ public final class Launcher {
         results.first { $0.id == selection }
     }
 
+    /// The modifier the user is holding, which picks the Action ↩ (or a click) runs.
+    public private(set) var heldModifier: Modifier?
+
+    /// Counts beeps: bumped each time the user asks for an Action that isn't there. The view
+    /// layer plays the system beep when it changes.
+    public private(set) var beeps = 0
+
+    /// The ⌘-number keycaps (1–9) on the first nine selectable Results, shown only while ⌘ is held.
+    public var keycaps: [LauncherResult.ID: Int] {
+        guard heldModifier == .command else { return [:] }
+        return Dictionary(uniqueKeysWithValues: selectable.prefix(9).enumerated().map { ($1.id, $0 + 1) })
+    }
+
+    /// What the selected row says ↩ would do with the held modifier. Nil with nothing selected.
+    public var actionHint: ActionHint? {
+        selectedResult?.result.actionHint(holding: heldModifier)
+    }
+
     /// The display name of the Plugin that contributed `result`, shown faintly on its row.
     public func pluginName(of result: LauncherResult) -> String? {
         plugins.first { $0.id == result.pluginID }?.displayName
@@ -82,6 +100,8 @@ public final class Launcher {
         case down
         /// ↩, with the modifier held (if any) choosing a secondary Action.
         case enter(Modifier? = nil)
+        /// ⌘1–9: runs the primary Action of the nth selectable Result.
+        case number(Int)
         /// Esc: clears the query, else backs out of the Scope, else dismisses.
         case escape
         /// Tab: enters the selected Command's Scope.
@@ -133,6 +153,7 @@ public final class Launcher {
         query = ""
         scopes = []
         savedLevels = []
+        heldModifier = nil // its release may come while the Launcher is hidden
         clearResults()
         runHooks { await $0.dismissed() }
     }
@@ -222,6 +243,7 @@ public final class Launcher {
         case .up: moveSelection(by: -1)
         case .down: moveSelection(by: 1)
         case let .enter(modifier): runSelected(modifier)
+        case let .number(n): runNumbered(n)
         case .tab: enterSelectedScope()
         case .escape:
             if !query.isEmpty { setQuery("") } else if !scopes.isEmpty { popScope() } else { dismiss() }
@@ -238,12 +260,32 @@ public final class Launcher {
         enter(ScopeTarget(pluginID: selected.pluginID, commandID: command.id))
     }
 
-    /// A click on a row: selects it and runs its primary Action. Informational rows ignore clicks.
-    public func click(_ id: LauncherResult.ID) {
+    /// The Results that can be selected, in displayed order.
+    private var selectable: [LauncherResult] {
+        results.filter { !$0.result.isInformational }
+    }
+
+    /// ⌘`n`: selects the nth selectable Result and runs its primary Action.
+    private func runNumbered(_ n: Int) {
+        guard (1...9).contains(n), n <= selectable.count else { return }
+        let target = selectable[n - 1]
+        selection = target.id
+        selectionMoved = true
+        run(target, nil)
+    }
+
+    /// The user pressed or released modifiers: `modifier` is the one now held (nil for none).
+    public func hold(_ modifier: Modifier?) {
+        heldModifier = modifier
+    }
+
+    /// A click on a row: selects it and runs its primary Action, or the Action of the `modifier`
+    /// held during the click. Informational rows ignore clicks.
+    public func click(_ id: LauncherResult.ID, modifier: Modifier? = nil) {
         guard isOpen, let clicked = results.first(where: { $0.id == id }), !clicked.result.isInformational else { return }
         selection = id
         selectionMoved = true
-        run(clicked, nil)
+        run(clicked, modifier)
     }
 
     private func runSelected(_ modifier: Modifier?) {
@@ -252,9 +294,11 @@ public final class Launcher {
     }
 
     private func run(_ selected: LauncherResult, _ modifier: Modifier?) {
-        guard let action = selected.result.action(for: modifier),
-              let plugin = plugins.first(where: { $0.id == selected.pluginID })
-        else { return }
+        guard let plugin = plugins.first(where: { $0.id == selected.pluginID }) else { return }
+        guard let action = selected.result.action(for: modifier) else {
+            beeps += 1
+            return
+        }
         let summon = summonCount
         Task { [weak self] in
             let outcome: Outcome = switch selected.command {
@@ -276,7 +320,7 @@ public final class Launcher {
     }
 
     private func moveSelection(by step: Int) {
-        let selectable = results.filter { !$0.result.isInformational }
+        let selectable = selectable
         guard !selectable.isEmpty else { return }
         let count = selectable.count
         let current = selectable.firstIndex { $0.id == selection } ?? (step > 0 ? -1 : count)

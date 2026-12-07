@@ -170,6 +170,36 @@ struct ScopeTests {
         #expect(launcher.selectedResult?.result.id == "notes")
     }
 
+    @Test func anActionCanEnterACommandsScopeWithParameterValuesLandingOnAnEmptyQueryWithTheParameterInTheBreadcrumb() async throws {
+        let runInRex = Command(id: "run", name: "Run in Rex", parameters: ["session"], appearsAtRoot: false, kind: .entersScope)
+        let rex = FakePlugin(id: "rex", results: [result("lagoon", "twilight-lagoon")], commands: [runInRex])
+        let target = ScopeTarget(
+            pluginID: "rex", commandID: "run", parameters: ["session": "session:1"], parameterText: "twilight-lagoon"
+        )
+        rex.outcome = .enterScope(target)
+        nonisolated(unsafe) var asked: [Query] = []
+        rex.respond { q, c in
+            asked.append(q)
+            c.yield(ResultBatch([result("lagoon", "twilight-lagoon")]))
+            c.finish()
+        }
+        let launcher = Launcher(registry: PluginRegistry([rex]))
+        launcher.summon()
+        launcher.setQuery("twi")
+        try await select("lagoon", in: launcher)
+
+        launcher.handle(.enter())
+
+        try await eventually { !launcher.breadcrumb.isEmpty }
+        #expect(launcher.breadcrumb == ["Run in Rex · twilight-lagoon"])
+        #expect(launcher.query == "")
+        try await eventually { asked.last?.scope != nil }
+        #expect(asked.last == Query(text: "", scope: target))
+        launcher.handle(.escape)
+        #expect(launcher.breadcrumb.isEmpty)
+        #expect(launcher.query == "twi")
+    }
+
     @Test func dismissingLeavesTheScopeSoTheNextSummonStartsAtTheRoot() async throws {
         let (launcher, _, _) = launcher()
         try await enterFiles(launcher, with: .tab)

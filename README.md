@@ -9,9 +9,11 @@ A keyboard-driven macOS launcher that appears from the top of the screen. See `G
 
 ## Build, run, test
 
-Building and testing need Xcode's toolchain. If `xcode-select` points at the Command Line Tools, prefix commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
+Building and testing need Xcode's toolchain. If `xcode-select` points at the Command Line Tools, prefix commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` (Claude Code sessions get it from `.claude/settings.json`).
 
 ```sh
+git config core.hooksPath .githooks   # once per clone: run scripts/check.sh before each commit
+scripts/check.sh             # layering rules, build, and tests
 swift test                   # engine and Plugin tests
 scripts/build-app.sh         # build/Kuzamil.app (agent app, no Dock icon)
 open build/Kuzamil.app       # then press ⌥Space

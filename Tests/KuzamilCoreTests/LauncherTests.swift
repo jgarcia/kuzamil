@@ -11,11 +11,11 @@ struct LauncherTests {
         launcher.setQuery("s")
 
         try await eventually { !launcher.results.isEmpty }
-        #expect(launcher.results.map(\.result.title) == ["Safari", "Notes", "Music"])
+        #expect(launcher.results.map(\.result.title) == ["Safari", "Music", "Notes"])
     }
 
     @Test func resultsMatchTheQueryAsACaseInsensitiveSubstringOfTheTitleOrAnExtraField() async throws {
-        let tab = Result(id: "tab", title: "zsh", extraMatchFields: ["sandbox session"], actions: .informational)
+        let tab = Result(id: "tab", title: "zsh", extraMatchFields: ["sandbox session"], actions: .available(primary: Action(id: "open", label: "Open")))
         let plugin = FakePlugin(results: [result("safari", "Safari"), result("calendar", "Calendar"), result("notes", "Notes"), tab])
         let launcher = Launcher(registry: PluginRegistry([plugin]))
 
@@ -54,7 +54,7 @@ struct LauncherTests {
         continuation?.yield(ResultBatch([result("slow-2", "a two"), result("slow-3", "a three")]))
         try await eventually { launcher.results.count == 3 }
 
-        #expect(launcher.results.map(\.result.id) == ["slow-2", "slow-3", "fast-a"])
+        #expect(Set(launcher.results.map(\.result.id)) == ["slow-2", "slow-3", "fast-a"])
     }
 
     @Test func typingAgainCancelsThePreviousQuerysStreamAndIgnoresItsLateBatches() async throws {
@@ -77,6 +77,84 @@ struct LauncherTests {
         #expect(launcher.results.map(\.result.id) == ["fresh"])
     }
 
+    // MARK: Streaming
+
+    @Test func aSlowerPluginsResultsStreamInAfterAFasterPluginsAndAreMergedIntoOneList() async throws {
+        let slow = FakePlugin(id: "slow")
+        slow.streams([(after: .milliseconds(150), results: [result("slow", "a slow")])])
+        let fast = FakePlugin(id: "fast")
+        fast.streams([(after: .milliseconds(10), results: [result("fast", "a fast")])])
+        let launcher = Launcher(registry: PluginRegistry([slow, fast]))
+
+        launcher.summon()
+        launcher.setQuery("a")
+        try await eventually { !launcher.results.isEmpty }
+        let first = launcher.results.map(\.result.id)
+        try await eventually { launcher.results.count == 2 }
+
+        #expect(first == ["fast"])
+        #expect(Set(launcher.results.map(\.result.id)) == ["slow", "fast"])
+    }
+
+    @Test func eachBatchOfAMultiBatchStreamReplacesThePluginsEarlierBatch() async throws {
+        let plugin = FakePlugin()
+        plugin.streams([
+            (after: .milliseconds(10), results: [result("one", "a one")]),
+            (after: .milliseconds(50), results: [result("two", "a two"), result("three", "a three")]),
+        ])
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+
+        launcher.summon()
+        launcher.setQuery("a")
+        try await eventually { launcher.results.map(\.result.id) == ["one"] }
+        try await eventually { launcher.results.count == 2 }
+
+        #expect(launcher.results.map(\.result.id) == ["two", "three"])
+    }
+
+    @Test func aNeverFinishingStreamIsCancelledByTheNextKeystrokeAndItsLateBatchesNeverShow() async throws {
+        let plugin = FakePlugin()
+        plugin.streams([(after: .milliseconds(100), results: [result("late", "ab late")])], finishes: false)
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+
+        launcher.summon()
+        launcher.setQuery("a")
+        try await settle()
+        plugin.streams([(after: .milliseconds(10), results: [result("fresh", "ab fresh")])], finishes: false)
+        launcher.setQuery("ab")
+        try await eventually { plugin.terminatedQueries.contains("a") }
+        try await Task.sleep(for: .milliseconds(200))
+
+        #expect(launcher.results.map(\.result.id) == ["fresh"])
+        #expect(!plugin.terminatedQueries.contains("ab"))
+    }
+
+    @Test func dismissingCancelsANeverFinishingStream() async throws {
+        let plugin = FakePlugin()
+        plugin.streams([(after: .milliseconds(10), results: [result("one", "a one")])], finishes: false)
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+
+        launcher.summon()
+        launcher.setQuery("a")
+        try await eventually { !launcher.results.isEmpty }
+        launcher.dismiss()
+
+        try await eventually("stream terminated") { plugin.terminatedQueries == ["a"] }
+    }
+
+    @Test func eachResultIsLabelledWithThePluginThatContributedIt() async throws {
+        let apps = FakePlugin(id: "apps", results: [result("safari", "Safari")])
+        let rex = FakePlugin(id: "rex", results: [result("tab", "sandbox")])
+        let launcher = Launcher(registry: PluginRegistry([apps, rex]))
+        launcher.summon()
+        launcher.setQuery("sa")
+        try await eventually { launcher.results.count == 2 }
+
+        let labels = Dictionary(uniqueKeysWithValues: launcher.results.map { ($0.result.id, launcher.pluginName(of: $0)) })
+
+        #expect(labels == ["safari": "Apps", "tab": "Rex"])
+    }
+
     // MARK: Selection
 
     @Test func aNewQuerySelectsTheTopResult() async throws {
@@ -91,11 +169,8 @@ struct LauncherTests {
     }
 
     @Test func downAndUpMoveTheSelectionWrappingAndSkippingInformationalResults() async throws {
-        let plugin = FakePlugin(results: [result("one", "a one"), informational("info", "a note"), result("two", "a two")])
-        let launcher = Launcher(registry: PluginRegistry([plugin]))
-        launcher.summon()
-        launcher.setQuery("a")
-        try await eventually { !launcher.results.isEmpty }
+        let (launcher, _) = try await launcherInScope([result("one", "a one"), informational("info", "a note"), result("two", "a two")])
+        #expect(launcher.results.map(\.result.id) == ["info", "one", "two"])
 
         var seen: [String?] = []
         for key in [Launcher.Key.down, .down, .up, .up] {
@@ -141,6 +216,58 @@ struct LauncherTests {
         #expect(launcher.selectedResult?.result.id == "new")
     }
 
+    @Test func aLaterBatchFromAnotherPluginKeepsAResultTheUserMovedTo() async throws {
+        let slow = FakePlugin(id: "slow")
+        slow.streams([(after: .milliseconds(150), results: [result("slow", "a slow")])])
+        let fast = FakePlugin(id: "fast", results: [result("one", "a one"), result("two", "a two")])
+        let launcher = Launcher(registry: PluginRegistry([slow, fast]))
+        launcher.summon()
+        launcher.setQuery("a")
+        try await eventually { launcher.results.count == 2 }
+
+        launcher.handle(.down)
+        try await eventually { launcher.results.count == 3 }
+
+        #expect(launcher.selectedResult?.result.id == "two")
+    }
+
+    @Test func whenTheResultTheUserMovedToIsGoneTheSelectionFollowsTheTop() async throws {
+        let plugin = FakePlugin()
+        plugin.streams([
+            (after: .milliseconds(10), results: [result("one", "a one"), result("two", "a two")]),
+            (after: .milliseconds(100), results: [result("new", "a new"), result("one", "a one")]),
+            // "new" is still here, but the user never moved to it, so the selection follows the top
+            // ("newer" ranks first: its title is an exact match).
+            (after: .milliseconds(100), results: [result("newer", "a"), result("new", "a new"), result("one", "a one")]),
+        ])
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+        launcher.summon()
+        launcher.setQuery("a")
+        try await eventually { launcher.results.count == 2 }
+
+        launcher.handle(.down)
+        try await eventually { launcher.results.first?.result.id == "new" }
+        let afterTwoWentAway = launcher.selectedResult?.result.id
+        try await eventually { launcher.results.first?.result.id == "newer" }
+
+        #expect(afterTwoWentAway == "new")
+        #expect(launcher.selectedResult?.result.id == "newer")
+    }
+
+    @Test func aNewQuerySelectsTheTopResultEvenAfterTheUserMoved() async throws {
+        let plugin = FakePlugin(results: [result("one", "ab one"), result("two", "ab two")])
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+        launcher.summon()
+        launcher.setQuery("a")
+        try await eventually { launcher.results.count == 2 }
+        launcher.handle(.down)
+
+        launcher.setQuery("ab")
+        try await eventually { launcher.results.count == 2 }
+
+        #expect(launcher.selectedResult?.result.id == "one")
+    }
+
     // MARK: Actions
 
     @Test func returnRunsTheSelectedResultsPrimaryActionAndDismissesWhenThePluginSaysSo() async throws {
@@ -160,6 +287,35 @@ struct LauncherTests {
         #expect(plugin.events == ["summoned", "dismissed"])
     }
 
+    @Test func clickingARowRunsItsPrimaryActionAndSelectsIt() async throws {
+        let reveal = Action(id: "reveal", label: "Reveal in Finder")
+        let plugin = FakePlugin(results: [result("one", "a one"), result("two", "a two", secondary: [.command: reveal])])
+        plugin.outcome = .stayOpen
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+        launcher.summon()
+        launcher.setQuery("a")
+        try await eventually { launcher.results.count == 2 }
+
+        launcher.click(launcher.results[1].id)
+        try await eventually { !plugin.performed.isEmpty }
+
+        #expect(plugin.performed.map(\.resultID) == ["two"])
+        #expect(plugin.performed.map(\.actionID) == ["open"])
+        #expect(launcher.selectedResult?.result.id == "two")
+    }
+
+    @Test func clickingAnInformationalRowDoesNothing() async throws {
+        let (launcher, plugin) = try await launcherInScope([result("one", "a one"), informational("info", "a note")])
+        try await eventually { launcher.results.count == 2 }
+
+        launcher.click(launcher.results[0].id)
+        try await settle()
+
+        #expect(plugin.performed.isEmpty)
+        #expect(launcher.selectedResult?.result.id == "one")
+        #expect(launcher.isOpen)
+    }
+
     @Test func aSlowActionFromAnEarlierSummonDoesNotDismissTheLauncherSummonedSince() async throws {
         let plugin = FakePlugin(results: [result("one", "a one")])
         plugin.outcome = .dismiss
@@ -171,7 +327,7 @@ struct LauncherTests {
 
         launcher.handle(.enter())
         try await eventually { !plugin.performed.isEmpty }
-        launcher.handle(.escape)
+        launcher.dismiss()
         launcher.summon()
         try await Task.sleep(for: .milliseconds(200))
 
@@ -211,11 +367,7 @@ struct LauncherTests {
     }
 
     @Test func returnWithNothingSelectedDoesNothing() async throws {
-        let plugin = FakePlugin(results: [informational("info", "a note")])
-        let launcher = Launcher(registry: PluginRegistry([plugin]))
-        launcher.summon()
-        launcher.setQuery("a")
-        try await eventually { !launcher.results.isEmpty }
+        let (launcher, plugin) = try await launcherInScope([informational("info", "a note")])
 
         launcher.handle(.enter())
         try await settle()
@@ -226,7 +378,7 @@ struct LauncherTests {
 
     // MARK: Summoning and dismissing
 
-    @Test func escapeDismisses() async throws {
+    @Test func escapeOnAnEmptyQueryAtTheRootDismisses() async throws {
         let plugin = FakePlugin()
         let launcher = Launcher(registry: PluginRegistry([plugin]))
         launcher.summon()

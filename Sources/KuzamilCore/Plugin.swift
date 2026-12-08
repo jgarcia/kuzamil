@@ -25,11 +25,16 @@ public protocol Plugin: AnyObject, Sendable {
 
     /// Runs `action` on `result` (a Result this Plugin produced) and says what the Launcher does next.
     func perform(_ result: Result, action: Action) async -> Outcome
+
+    /// Runs one of this Plugin's run-at-once Commands, picked by the user, and says what the Launcher
+    /// does next. (Picking a Command that enters a Scope enters it without asking the Plugin.)
+    func run(_ command: Command) async -> Outcome
 }
 
 extension Plugin {
     public var canBeTurnedOff: Bool { true }
     public var commands: [Command] { [] }
+    public func run(_ command: Command) async -> Outcome { .stayOpen }
     public func summoned() async {}
     public func dismissed() async {}
 }
@@ -68,15 +73,30 @@ public struct Command: Hashable, Sendable {
     public var id: String
     public var name: String
     public var icon: Icon?
+    /// The search field's placeholder inside this Command's Scope ("Search files…").
+    public var placeholder: String?
     /// Names of the parameters another Plugin's Action may pass when entering this Command's Scope.
     public var parameters: [String]
+    /// Whether the Command is matched at the Root. One that doesn't is only reached by an Action that
+    /// enters its Scope (such as Rex's session picker inside Run in Rex).
+    public var appearsAtRoot: Bool
     public var kind: Kind
 
-    public init(id: String, name: String, icon: Icon? = nil, parameters: [String] = [], kind: Kind) {
+    public init(
+        id: String,
+        name: String,
+        icon: Icon? = nil,
+        placeholder: String? = nil,
+        parameters: [String] = [],
+        appearsAtRoot: Bool = true,
+        kind: Kind
+    ) {
         self.id = id
         self.name = name
         self.icon = icon
+        self.placeholder = placeholder
         self.parameters = parameters
+        self.appearsAtRoot = appearsAtRoot
         self.kind = kind
     }
 }
@@ -86,17 +106,28 @@ public struct ScopeTarget: Hashable, Sendable {
     public var pluginID: String
     public var commandID: String
     public var parameters: [String: String]
+    /// The parameter values as the user reads them, shown after the Command's name in the breadcrumb
+    /// ("Run in Rex · ~/Documents/Work").
+    public var parameterText: String?
 
-    public init(pluginID: String, commandID: String, parameters: [String: String] = [:]) {
+    public init(pluginID: String, commandID: String, parameters: [String: String] = [:], parameterText: String? = nil) {
         self.pluginID = pluginID
         self.commandID = commandID
         self.parameters = parameters
+        self.parameterText = parameterText
     }
 }
 
 /// What the Launcher does after a Plugin performs an Action.
 public enum Outcome: Hashable, Sendable {
     case dismiss
+    /// Dismisses, and counts these Results of the same Plugin as picked, so they rank higher next
+    /// time (such as a Rex tab the Action just opened).
+    case dismissRemembering([String])
     case stayOpen
+    /// The Action couldn't be done. The Launcher stays open, beeps, and asks again for the current
+    /// query's Results, so a problem the Plugin just learnt shows as an informational Result wherever
+    /// informational Results show.
+    case failed
     case enterScope(ScopeTarget)
 }

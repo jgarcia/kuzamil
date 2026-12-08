@@ -10,8 +10,18 @@ public struct PluginRegistry: Sendable {
         self.isTurnedOn = isTurnedOn
     }
 
+    /// Plugins turned on and off by `settings`, re-read every time the Launcher is summoned.
+    public init(_ plugins: [any Plugin], settings: PluginSettings) {
+        self.init(plugins, isTurnedOn: { settings.isTurnedOn($0) })
+    }
+
     /// The Plugins that are turned on right now, in registry order.
     public func turnedOnPlugins() -> [any Plugin] {
         all.filter { !$0.canBeTurnedOff || isTurnedOn($0.id) }
+    }
+
+    /// The Plugins the settings window offers a switch for: every one but the built-in Kuzamil Plugin.
+    public var switchable: [any Plugin] {
+        all.filter(\.canBeTurnedOff)
     }
 }

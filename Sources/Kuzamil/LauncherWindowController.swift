@@ -13,8 +13,6 @@ final class LauncherWindowController {
     private static let openSpring = Animation.spring(response: 0.34, dampingFraction: 0.8)
     private static let closeMotion = Animation.spring(duration: 0.3, bounce: 0)
     private static let contentDelay: Duration = .milliseconds(80)
-    /// Extra room around the target frame while the open spring overshoots it.
-    private static let overshootRoom: CGFloat = 16
 
     private let launcher: Launcher
     private let panel = LauncherPanel()
@@ -38,7 +36,7 @@ final class LauncherWindowController {
 
     init(launcher: Launcher) {
         self.launcher = launcher
-        let hosting = NSHostingView(rootView: RevealView(reveal: reveal) {
+        let hosting = RevealHostingView(reveal: reveal, rootView: RevealView(reveal: reveal) {
             LauncherView(launcher: launcher, focus: focus)
         })
         hosting.sizingOptions = [] // the controller sizes the window, never SwiftUI
@@ -106,8 +104,7 @@ final class LauncherWindowController {
             reveal.bandHeight = origin.bandHeight
             reveal.contentHeight = contentHeight
         }
-        let target = origin.openFrame(contentHeight: contentHeight)
-        panel.setFrame(Self.withOvershootRoom(target), display: true)
+        panel.setFrame(origin.windowFrame(contentHeight: contentHeight, settled: false), display: true)
         panel.orderFrontRegardless()
         panel.makeKey() // never NSApp.activate: the previous app stays frontmost
         focus.token += 1
@@ -151,7 +148,8 @@ final class LauncherWindowController {
     }
 
     /// Grows or shrinks the shape with the Result count and breadcrumb. The window grows before the shape does
-    /// and shrinks after it has settled, so the shape is never cut off.
+    /// and shrinks after it has settled, so the shape is never cut off. Only its height and bottom edge
+    /// change: moving its sides would shift the centred shape sideways for a frame.
     private func resize(_ layout: LauncherView.Layout) {
         guard let screen = currentScreen() else { return }
         generation += 1
@@ -159,8 +157,9 @@ final class LauncherWindowController {
         self.layout = layout
         let origin = Origin(for: ScreenGeometry(screen))
         let contentHeight = LauncherView.height(layout)
-        let target = origin.openFrame(contentHeight: contentHeight)
-        panel.setFrame(Self.withOvershootRoom(target).union(panel.frame), display: true)
+        let frame = origin.windowFrame(contentHeight: contentHeight, settled: false)
+        panel.setFrame(frame.union(panel.frame), display: true)
+        log.debug("resize: panel.frame=\(NSStringFromRect(self.panel.frame), privacy: .public)")
         reveal.contentHeight = max(reveal.contentHeight, contentHeight)
         withAnimation(Self.openSpring, completionCriteria: .removed) {
             reveal.open(on: origin, contentHeight: contentHeight)
@@ -169,13 +168,15 @@ final class LauncherWindowController {
         }
     }
 
-    /// Fits the window exactly to the open shape at rest, so clear pixels never block clicks.
+    /// Fits the window's height to the open shape at rest. Its sides keep their overshoot room;
+    /// `RevealHostingView` lets clicks there through.
     private func snapWindow(ifStill token: Int) {
         guard token == generation, isShown, let screen = currentScreen() else { return }
         let origin = Origin(for: ScreenGeometry(screen))
         let contentHeight = LauncherView.height(layout)
         reveal.contentHeight = contentHeight
-        panel.setFrame(origin.openFrame(contentHeight: contentHeight), display: true)
+        panel.setFrame(origin.windowFrame(contentHeight: contentHeight, settled: true), display: true)
+        log.debug("settled: panel.frame=\(NSStringFromRect(self.panel.frame), privacy: .public)")
     }
 
     /// Resolution, display arrangement or menu bar height changed: recompute the Origin and put
@@ -193,21 +194,11 @@ final class LauncherWindowController {
             reveal.contentVisible = true
             reveal.open(on: origin, contentHeight: contentHeight)
         }
-        panel.setFrame(origin.openFrame(contentHeight: contentHeight), display: true)
+        panel.setFrame(origin.windowFrame(contentHeight: contentHeight, settled: true), display: true)
     }
 
     private func currentScreen() -> NSScreen? {
         screen ?? panel.screen ?? NSScreen.main
-    }
-
-    /// `frame` widened on both sides and extended downwards, keeping its top edge and centre.
-    private static func withOvershootRoom(_ frame: NSRect) -> NSRect {
-        NSRect(
-            x: frame.minX - overshootRoom,
-            y: frame.minY - overshootRoom,
-            width: frame.width + 2 * overshootRoom,
-            height: frame.height + overshootRoom
-        )
     }
 
     private static func screenUnderMouse() -> NSScreen {
@@ -240,7 +231,7 @@ final class FocusRequest {
 }
 
 /// Borderless and non-activating, but able to become key so the text field takes typing. Clear
-/// everywhere the Reveal's shape isn't drawn; the controller keeps it sized to that shape.
+/// everywhere the Reveal's shape isn't drawn; `RevealHostingView` lets clicks there through.
 final class LauncherPanel: NSPanel {
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)

@@ -91,3 +91,31 @@ struct RevealShape: Shape {
         return p
     }
 }
+
+/// Hosts the Reveal and takes only the clicks that land on its black shape. Elsewhere in the
+/// window (the overshoot room at the sides and below) clicks reach whatever is behind it.
+final class RevealHostingView<Content: View>: NSHostingView<Content> {
+    private let reveal: RevealState
+
+    init(reveal: RevealState, rootView: Content) {
+        self.reveal = reveal
+        super.init(rootView: rootView)
+    }
+
+    @available(*, unavailable)
+    required init(rootView: Content) { fatalError("use init(reveal:rootView:)") }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // `point` is in the superview's coordinates; RevealView centres the shape at the top.
+        let local = convert(point, from: superview)
+        let top = isFlipped ? local.y : bounds.height - local.y
+        let width = reveal.width + 2 * reveal.flare
+        let rect = CGRect(x: (bounds.width - width) / 2, y: 0, width: width, height: reveal.height)
+        let shape = RevealShape(flare: reveal.flare, bottomRadius: Origin.cornerRadius).path(in: rect)
+        guard shape.contains(CGPoint(x: local.x, y: top)) else { return nil }
+        return super.hitTest(point)
+    }
+}

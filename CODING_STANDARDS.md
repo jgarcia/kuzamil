@@ -12,6 +12,7 @@ Judgement calls for review. Mechanical rules (KuzamilCore stays headless, real a
 
 - **Public interface only.** Tests `import KuzamilCore` without `@testable` and assert on observable behaviour: visible Results and their order, the selection, the breadcrumb, outcomes, the exact external calls made. A refactor that keeps behaviour must not break a test.
 - **Two seams.** Engine behaviour is tested through the Launcher with fake Plugins implementing the real `Plugin` protocol. Each real Plugin is tested through the `Plugin` protocol with only its outside dependency faked (the `rex` runner, the Spotlight query, the app catalog).
+- **A third seam: adapter logic.** When a real adapter holds logic worth testing (filtering, parsing, dedupe), pull that logic into `KuzamilCore` as a Foundation-only function and test it directly against real inputs, e.g. a scratch folder on disk (`AppFolderScan`). The adapter keeps only the untestable glue: AppKit calls, fixed system paths, caching.
 - **Named in glossary terms.** One test per user-visible behaviour, named with `GLOSSARY.md` vocabulary (`aTurnedOffPluginContributesNoResultsAndNoCommands`).
 
 ## Hand-checked behaviour

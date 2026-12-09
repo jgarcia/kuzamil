@@ -284,7 +284,8 @@ struct LauncherTests {
 
         #expect(plugin.performed.map(\.resultID) == ["two"])
         #expect(plugin.performed.map(\.actionID) == ["open"])
-        #expect(plugin.events == ["summoned", "dismissed"])
+        // The dismissed hook runs in a Task after `isOpen` goes false, so wait for it too.
+        try await eventually { plugin.events == ["summoned", "dismissed"] }
     }
 
     @Test func clickingARowRunsItsPrimaryActionAndSelectsIt() async throws {

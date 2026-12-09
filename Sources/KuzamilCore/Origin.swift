@@ -68,4 +68,21 @@ public struct Origin: Sendable, Equatable {
         let height = bandHeight + contentHeight
         return CGRect(x: rect.midX - width / 2, y: rect.maxY - height, width: width, height: height)
     }
+
+    /// Extra room the Launcher window keeps around the open frame for the open spring to overshoot into.
+    public static let overshootRoom: CGFloat = 16
+
+    /// The Launcher window's frame while it is shown. The side room is always kept, so the window's
+    /// left and right edges never move and the centred shape never jumps sideways. The room below
+    /// is kept only until the spring has settled, so clear pixels under the shape don't linger.
+    public func windowFrame(contentHeight: CGFloat, settled: Bool) -> CGRect {
+        let open = openFrame(contentHeight: contentHeight)
+        let below = settled ? 0 : Self.overshootRoom
+        return CGRect(
+            x: open.minX - Self.overshootRoom,
+            y: open.minY - below,
+            width: open.width + 2 * Self.overshootRoom,
+            height: open.height + below
+        )
+    }
 }

@@ -74,7 +74,7 @@ struct OriginTests {
         #expect(frame == CGRect(x: 2502, y: 1388, width: 580, height: 52))
     }
 
-    @Test func theLauncherWindowKeepsItsLeftAndRightEdgesWhileShown() {
+    @Test func theLauncherWindowKeepsItsLeftAndRightEdgesWhileTheLauncherIsShown() {
         // 580 pt open frame plus 16 pt of overshoot room on each side, whatever the height and
         // whether or not the spring has settled.
         let origin = Origin(for: notchedMacBookPro)
@@ -91,11 +91,16 @@ struct OriginTests {
         }
     }
 
-    @Test func onceTheSpringSettlesTheLauncherWindowFitsTheShapesHeightExactly() {
-        // 32 pt band plus 52 pt of content: 84 pt hung from the top edge, plus 16 pt below while springing.
-        let origin = Origin(for: notchedMacBookPro)
+    @Test func whileTheRevealSpringsTheLauncherWindowLeavesRoomBelowForTheOvershoot() {
+        // 32 pt band plus 52 pt of content is 84 pt hung from the top edge, plus 16 pt below.
+        let frame = Origin(for: notchedMacBookPro).windowFrame(contentHeight: 52, settled: false)
 
-        #expect(origin.windowFrame(contentHeight: 52, settled: false) == CGRect(x: 450, y: 882, width: 612, height: 100))
-        #expect(origin.windowFrame(contentHeight: 52, settled: true) == CGRect(x: 450, y: 898, width: 612, height: 84))
+        #expect(frame == CGRect(x: 450, y: 882, width: 612, height: 100))
+    }
+
+    @Test func onceTheRevealSettlesTheLauncherWindowIsExactlyAsTallAsTheLauncher() {
+        let frame = Origin(for: notchedMacBookPro).windowFrame(contentHeight: 52, settled: true)
+
+        #expect(frame == CGRect(x: 450, y: 898, width: 612, height: 84))
     }
 }

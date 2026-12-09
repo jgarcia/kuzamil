@@ -42,6 +42,11 @@ final class RevealState {
         height = origin.bandHeight + contentHeight
         flare = Origin.cornerRadius
     }
+
+    var shape: RevealShape { RevealShape(flare: flare, bottomRadius: Origin.cornerRadius) }
+
+    /// The shape's bounding box: the bar plus its outward curves.
+    var shapeSize: CGSize { CGSize(width: width + 2 * flare, height: height) }
 }
 
 /// The black shape growing out of the Origin, with the Launcher's content pinned to its top.
@@ -50,7 +55,7 @@ struct RevealView<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        let shape = RevealShape(flare: reveal.flare, bottomRadius: Origin.cornerRadius)
+        let shape = reveal.shape
         ZStack(alignment: .top) {
             shape.fill(Color.black)
             content
@@ -58,7 +63,7 @@ struct RevealView<Content: View>: View {
                 .padding(.top, reveal.bandHeight)
                 .opacity(reveal.contentVisible ? 1 : 0)
         }
-        .frame(width: reveal.width + 2 * reveal.flare, height: reveal.height, alignment: .top)
+        .frame(width: reveal.shapeSize.width, height: reveal.shapeSize.height, alignment: .top)
         .clipShape(shape)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
@@ -110,12 +115,12 @@ final class RevealHostingView<Content: View>: NSHostingView<Content> {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         // `point` is in the superview's coordinates; RevealView centres the shape at the top.
+        // Uses the shape's target size, not the in-flight one, so mid-spring the hit area runs ahead.
         let local = convert(point, from: superview)
         let top = isFlipped ? local.y : bounds.height - local.y
-        let width = reveal.width + 2 * reveal.flare
-        let rect = CGRect(x: (bounds.width - width) / 2, y: 0, width: width, height: reveal.height)
-        let shape = RevealShape(flare: reveal.flare, bottomRadius: Origin.cornerRadius).path(in: rect)
-        guard shape.contains(CGPoint(x: local.x, y: top)) else { return nil }
+        let size = reveal.shapeSize
+        let rect = CGRect(origin: CGPoint(x: (bounds.width - size.width) / 2, y: 0), size: size)
+        guard reveal.shape.path(in: rect).contains(CGPoint(x: local.x, y: top)) else { return nil }
         return super.hitTest(point)
     }
 }

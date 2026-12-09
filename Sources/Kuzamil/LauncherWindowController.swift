@@ -108,6 +108,7 @@ final class LauncherWindowController {
         panel.orderFrontRegardless()
         panel.makeKey() // never NSApp.activate: the previous app stays frontmost
         focus.token += 1
+        log.debug("summon: panel.frame=\(NSStringFromRect(self.panel.frame), privacy: .public)")
         log.info("summoned; NSApp.isActive=\(NSApp.isActive), frontmost=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?", privacy: .public), notch=\(origin.hasNotch)")
 
         // Let the collapsed shape reach the screen before springing out of it.

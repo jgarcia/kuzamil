@@ -20,7 +20,7 @@ actor SystemAppCatalog: AppCatalog {
 
     func installedApps() -> [InstalledApp] {
         if let scannedAt, ContinuousClock.now - scannedAt < Self.maxAge { return cached }
-        cached = Self.scan()
+        cached = AppFolderScan.installedApps(in: Self.folders)
         scannedAt = .now
         return cached
     }
@@ -30,23 +30,5 @@ actor SystemAppCatalog: AppCatalog {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
-    }
-
-    private static func scan() -> [InstalledApp] {
-        var seen = Set<String>()
-        var apps: [InstalledApp] = []
-        for folder in folders {
-            let urls = (try? FileManager.default.contentsOfDirectory(
-                at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-            )) ?? []
-            for url in urls where url.pathExtension == "app" {
-                guard let bundle = Bundle(url: url), let bundleID = bundle.bundleIdentifier,
-                      seen.insert(bundleID).inserted
-                else { continue }
-                let name = FileManager.default.displayName(atPath: url.path).replacing(/\.app$/, with: "")
-                apps.append(InstalledApp(bundleID: bundleID, name: name, path: url.path))
-            }
-        }
-        return apps.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 }

@@ -32,19 +32,24 @@ final class ScratchFolder {
 }
 
 struct AppFolderScanTests {
-    @Test func anAppTheFilesystemMarksHiddenIsStillInstalled() throws {
+    @Test func anAppBehindAHiddenFlaggedSymlinkIsStillListed() throws {
+        // Safari's shape since Ventura: /Applications/Safari.app is a symlink into the Safari
+        // cryptex, and the symlink itself carries the BSD hidden flag.
         let folder = try ScratchFolder()
-        var safari = try folder.app("Safari.app", bundleID: "com.apple.Safari")
-        var hidden = URLResourceValues()
-        hidden.isHidden = true
-        try safari.setResourceValues(hidden)
+        let cryptexSafari = try folder.app("Safari.app", bundleID: "com.apple.Safari", in: "Cryptex")
+        try FileManager.default.createDirectory(
+            at: folder.url.appending(path: "Applications"), withIntermediateDirectories: true
+        )
+        let safari = folder.url.appending(path: "Applications/Safari.app")
+        try FileManager.default.createSymbolicLink(at: safari, withDestinationURL: cryptexSafari)
+        try #require(lchflags(safari.path, UInt32(UF_HIDDEN)) == 0)
 
-        let apps = AppFolderScan.installedApps(in: [folder.url])
+        let apps = AppFolderScan.installedApps(in: [folder.url.appending(path: "Applications")])
 
         #expect(apps == [InstalledApp(bundleID: "com.apple.Safari", name: "Safari", path: safari.path)])
     }
 
-    @Test func aDotNamedAppIsNotInstalled() throws {
+    @Test func aDotNamedAppIsNotListed() throws {
         let folder = try ScratchFolder()
         try folder.app(".Sneaky.app", bundleID: "com.example.Sneaky")
         let notes = try folder.app("Notes.app", bundleID: "com.apple.Notes")
@@ -54,7 +59,7 @@ struct AppFolderScanTests {
         #expect(apps == [InstalledApp(bundleID: "com.apple.Notes", name: "Notes", path: notes.path)])
     }
 
-    @Test func onlyAppBundlesAreInstalled() throws {
+    @Test func onlyAppBundlesAreListed() throws {
         let folder = try ScratchFolder()
         try folder.app("Helper.bundle", bundleID: "com.example.Helper")
         try Data().write(to: folder.url.appending(path: "README.txt"))
@@ -65,7 +70,7 @@ struct AppFolderScanTests {
         #expect(apps == [InstalledApp(bundleID: "com.apple.Notes", name: "Notes", path: notes.path)])
     }
 
-    @Test func anAppInSeveralFoldersIsInstalledOnceFromTheFirstFolder() throws {
+    @Test func anAppInSeveralFoldersIsListedOnceFromTheFirstFolder() throws {
         let folder = try ScratchFolder()
         let first = try folder.app("Safari.app", bundleID: "com.apple.Safari", in: "Applications")
         try folder.app("Safari.app", bundleID: "com.apple.Safari", in: "System/Applications")

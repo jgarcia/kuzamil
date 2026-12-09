@@ -7,6 +7,8 @@ config="${1:-release}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
+# The Command Line Tools toolchain can't build SwiftUI dependencies; default to Xcode's.
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 swift build -c "$config" --product Kuzamil
 bin="$(swift build -c "$config" --show-bin-path)"
 

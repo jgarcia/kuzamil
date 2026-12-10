@@ -174,7 +174,7 @@ extension RexPlugin {
 
     /// `target`'s session (else the current one) and tab (else the session's active tab), from the snapshot.
     private func resolve(_ target: RunTarget) async -> (RexSnapshot.Session, RexSnapshot.Tab?)? {
-        guard let snapshot = await state.snapshot(using: runner),
+        guard let snapshot = await state.snapshot(),
               let session = target.session.map({ id in snapshot.sessions.first { $0.id == id } }) ?? snapshot.currentSession
         else { return nil }
         return (session, target.tab.flatMap { id in session.tabs.first { $0.id == id } } ?? session.activeTab)

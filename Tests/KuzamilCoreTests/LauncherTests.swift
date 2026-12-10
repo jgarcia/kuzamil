@@ -284,6 +284,7 @@ struct LauncherTests {
 
         #expect(plugin.performed.map(\.resultID) == ["two"])
         #expect(plugin.performed.map(\.actionID) == ["open"])
+        // The dismissed hook runs in a Task after `isOpen` goes false, so wait for it too.
         try await eventually { plugin.events == ["summoned", "dismissed"] }
     }
 

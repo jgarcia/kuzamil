@@ -46,8 +46,7 @@ extension RexPlugin {
         guard let session = snapshot.sessions.first(where: { $0.id == parameters[Self.sessionParameter] }),
               let tab = session.tabs.first(where: { $0.id == parameters[Self.tabParameter] })
         else { return [] }
-        let rex: any RexRunner = session.host.map { OnHost(runner: runner, host: $0) } ?? runner
-        guard let panes = try? await RexSnapshot.loadPanes(of: tab, session: session.id, using: rex) else {
+        guard let panes = try? await RexSnapshot.loadPanes(of: tab, session: session.id, using: rex(on: session.host)) else {
             return [Self.notFoundResult]
         }
         await state.setPanes(panes.map(\.id), of: session.id)
@@ -61,7 +60,7 @@ extension RexPlugin {
         return Result(
             id: pane.id,
             title: pane.title ?? label,
-            subtitle: cwd.map { naming(host, $0) } ?? host,
+            subtitle: cwd.map { subtitle($0, on: host) } ?? host,
             icon: .symbol(name: "rectangle.split.2x1"),
             actions: .available(primary: focusPane)
         )

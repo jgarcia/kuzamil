@@ -137,6 +137,18 @@ struct RexHostTests {
         #expect(await results(plugin).first?.id == "remote-control-off")
     }
 
+    @Test func whenTheAppRefusesToConnectToTheHostBecauseRemoteControlIsOffPickingFailsAndTheRootSaysHowToTurnItOn() async throws {
+        let rex = FakeRexRunner(Self.connected)
+        rex.answer(H.on(["client", "ls", "--json"]), with: H.clients(H.cli))
+        rex.answer(["do", "client.host.connect", "host=gallifrey"], with: F.remoteControlOff)
+        let plugin = makePlugin(rex)
+
+        let (outcome, _) = try await perform(H.hollowTab, plugin: plugin, rex: rex)
+
+        #expect(outcome == .failed)
+        #expect(await results(plugin).first?.id == "remote-control-off")
+    }
+
     // MARK: The tabs and panes Scopes of a Host's session
 
     @Test func aHostsSessionShowsItsTabsNamingTheHost() async throws {

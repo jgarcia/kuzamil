@@ -42,6 +42,11 @@ public final class RexPlugin: Plugin {
         state = State(runner: runner, hostTimeout: hostTimeout)
     }
 
+    /// `rex`, aimed at `host` when there is one.
+    func rex(on host: String?) -> any RexRunner {
+        host.map { OnHost(runner: runner, host: $0) } ?? runner
+    }
+
     /// Refreshes the snapshot once per summon; typing then filters it without running `rex` again.
     public func summoned() async {
         await state.refreshIfStale()
@@ -144,7 +149,7 @@ public final class RexPlugin: Plugin {
             let runner = runner, hostTimeout = hostTimeout
             loading = Task { try? await RexSnapshot.load(using: runner) }
             hostsLoading = Task {
-                let hosts = (try? await RexSnapshot.hostLabels(using: runner)) ?? []
+                let hosts = await withDeadline(hostTimeout) { try? await RexSnapshot.hostLabels(using: runner) } ?? []
                 return hosts.map { host in
                     Task { await RexSnapshot.load(onHost: host, using: runner, within: hostTimeout) }
                 }
@@ -185,7 +190,7 @@ public final class RexPlugin: Plugin {
         }
 
         /// The local snapshot joined by every Host that answers in time.
-        func everything() async -> RexSnapshot? {
+        func joinedByEveryHost() async -> RexSnapshot? {
             guard let local = await snapshot() else { return nil }
             var hosts: [RexSnapshot] = []
             for host in await hostsLoading?.value ?? [] {
@@ -194,12 +199,12 @@ public final class RexPlugin: Plugin {
             return local.joining(hosts)
         }
 
-        /// The local snapshot if it holds `session` (or no session is named), else `everything()`, so a
+        /// The local snapshot if it holds `session` (or no session is named), else `joinedByEveryHost()`, so a
         /// local session never waits on the Hosts.
         func snapshot(holding session: String?) async -> RexSnapshot? {
             let local = await snapshot()
             if session == nil || local?.sessions.contains(where: { $0.id == session }) == true { return local }
-            return await everything()
+            return await joinedByEveryHost()
         }
 
         func setRemoteControlOff(_ off: Bool) {
@@ -227,7 +232,7 @@ public final class RexPlugin: Plugin {
         /// What a session, tab or pane Result jumps to, from the latest snapshot.
         func jumpTarget(of resultID: String) async -> JumpTarget? {
             if let local = await snapshot(), let target = jumpTarget(of: resultID, in: local) { return target }
-            return await everything().flatMap { jumpTarget(of: resultID, in: $0) }
+            return await joinedByEveryHost().flatMap { jumpTarget(of: resultID, in: $0) }
         }
 
         private func jumpTarget(of resultID: String, in snapshot: RexSnapshot) -> JumpTarget? {

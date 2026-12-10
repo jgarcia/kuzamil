@@ -284,7 +284,7 @@ struct LauncherTests {
 
         #expect(plugin.performed.map(\.resultID) == ["two"])
         #expect(plugin.performed.map(\.actionID) == ["open"])
-        #expect(plugin.events == ["summoned", "dismissed"])
+        try await eventually { plugin.events == ["summoned", "dismissed"] }
     }
 
     @Test func clickingARowRunsItsPrimaryActionAndSelectsIt() async throws {

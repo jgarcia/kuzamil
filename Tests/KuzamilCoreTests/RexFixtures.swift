@@ -7,6 +7,8 @@ final class FakeRexRunner: RexRunner, @unchecked Sendable {
     private var outputs: [[String]: RexOutput]
     private var _calls: [[String]] = []
     private let installed: Bool
+    private var hanging: [[String]] = []
+    private var afterCalls: [[String]: [([String], RexOutput)]] = [:]
 
     init(_ outputs: [[String]: RexOutput] = RexFixture.snapshot, installed: Bool = true) {
         self.outputs = outputs
@@ -19,10 +21,26 @@ final class FakeRexRunner: RexRunner, @unchecked Sendable {
         lock.withLock { outputs[argv] = output }
     }
 
+    /// Answers `argv` with `output` from the time `trigger` is called on, as when a call changes what
+    /// a later one sees.
+    func answer(_ argv: [String], with output: RexOutput, after trigger: [String]) {
+        lock.withLock { afterCalls[trigger, default: []].append((argv, output)) }
+    }
+
+    /// Calls starting with `prefix` don't answer until cancelled, like a Host that has gone away.
+    func hang(_ prefix: [String]) {
+        lock.withLock { hanging.append(prefix) }
+    }
+
     func run(_ arguments: [String]) async throws(RexNotFound) -> RexOutput {
         guard installed else { throw RexNotFound() }
+        if lock.withLock({ hanging.contains { arguments.starts(with: $0) } }) {
+            try? await Task.sleep(for: .seconds(60))
+            return RexOutput(stdout: "", exitCode: 1)
+        }
         return lock.withLock {
             _calls.append(arguments)
+            for (argv, output) in afterCalls.removeValue(forKey: arguments) ?? [] { outputs[argv] = output }
             return outputs[arguments] ?? RexOutput(stdout: "", exitCode: 1)
         }
     }
@@ -129,7 +147,9 @@ enum RexFixture {
         exitCode: 1
     )
 
+    /// What a summon calls, with `rex hosts` listing no Hosts.
     static let snapshotCalls: Set<[String]> = [
+        ["hosts", "--json"],
         ["ls", "--json"],
         ["session", "inspect", lagoon, "--json"],
         ["session", "inspect", api, "--json"],
@@ -158,5 +178,58 @@ enum RexFixture {
             block(api, apiBlock, "title"): ok(title("npm run dev")),
             block(api, apiBlock, "program_status"): ok(noStatus),
         ]
+    }
+}
+
+/// A Host, gallifrey, with one session (shy-hollow) of one tab, and the `rex` answers that list it.
+/// Every call to a Host goes through `rex -S <label>`.
+enum RexHostFixture {
+    typealias F = RexFixture
+
+    static let host = "gallifrey"
+    static let hollow = "session:01a241a1-4138-71d3-8914-1b1d8ad3a080"
+    static let hollowTab = "window:01a241a1-4148-77bf-9d12-30ca7a461781"
+    static let hollowBlock = "block:01a241a1-4148-77bf-9d12-0000000000b1"
+
+    static let hosts = #"""
+    {"home":{"label":"","endpoint":"unix:///Users/me/Library/Application%20Support/rex/server.sock","this_machine":true,"reached":true},"hosts":[{"host":{"endpoints":["ssh://gallifrey"],"icon":"globe","id":"host:d54ce67b-e30c-41f1-9380-d71fc56a5a3b","label":"gallifrey","updated_at":"2026-11-17T16:29:24.376325Z"},"from":"home","held":false}],"warnings":[]}
+    """#
+
+    static func on(_ argv: [String], host: String = host) -> [String] { ["-S", host] + argv }
+
+    /// This Mac's Rex app, as a server lists it. The app labels its client with the Mac's name on every
+    /// server it connects to.
+    static let thisMacsAppOnHost = "client:01a2606f-ea34-7eb3-9302-b083adec6505"
+
+    static func app(_ id: String, _ label: String) -> String {
+        #"{"client_id":"\#(id)","info":{"kind":"app","platform":"macos","name":"Rex","version":"1.0.0","label":"\#(label)"},"connection_state":"connected"}"#
+    }
+
+    static let cli = #"{"client_id":"client:01a2609d-9311-7b12-b152-921e1652c0b1","connection_state":"connected"}"#
+
+    static func clients(_ clients: String...) -> RexOutput { F.ok(#"{"clients":[\#(clients.joined(separator: ","))]}"#) }
+
+    static let localClients = clients(app("client:01a24230-62b4-7c0a-a1c5-f79954b5f938", "My MacBook"), cli)
+    /// gallifrey with another Mac's app and this Mac's app connected.
+    static let hostClients = clients(
+        app("client:01a25f5a-deee-76ce-8fc1-318f8461c7ba", "Mac mini"), app(thisMacsAppOnHost, "My MacBook"), cli
+    )
+
+    static func select(_ session: String) -> [String] {
+        on(["-C", thisMacsAppOnHost, "do", "session.select", "session_id=\(session)"])
+    }
+
+    /// The local snapshot, `rex hosts` listing gallifrey, and gallifrey's snapshot.
+    static var snapshot: [[String]: RexOutput] {
+        F.snapshot.merging([
+            ["hosts", "--json"]: F.ok(hosts),
+            on(["ls", "--json"]): F.ok(#"{"sessions":[{"session_id":"\#(hollow)","label":"shy-hollow"}]}"#),
+            on(["session", "inspect", hollow, "--json"]): F.ok(F.inspect(hollow, "shy-hollow", active: hollowTab, windows: [
+                (hollowTab, "Window 7a461781", hollowBlock),
+            ])),
+            on(F.block(hollow, hollowBlock, "process")): F.ok(F.process(cwd: "/Users/me/Code/rex")),
+            on(F.block(hollow, hollowBlock, "title")): F.ok(F.title("cargo watch")),
+            on(F.block(hollow, hollowBlock, "program_status")): F.ok(F.claudeStatus("blocked")),
+        ]) { $1 }
     }
 }

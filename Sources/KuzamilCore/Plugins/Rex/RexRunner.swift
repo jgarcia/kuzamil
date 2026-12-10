@@ -30,6 +30,16 @@ public protocol RexRunner: Sendable {
     func run(_ arguments: [String]) async throws(RexNotFound) -> RexOutput
 }
 
+/// `rex` aimed at a Host: every call goes through `rex -S <host>`.
+struct OnHost: RexRunner {
+    var runner: any RexRunner
+    var host: String
+
+    func run(_ arguments: [String]) async throws(RexNotFound) -> RexOutput {
+        try await runner.run(["-S", host] + arguments)
+    }
+}
+
 /// Where `rex` lives. Kuzamil may be launched at login without the shell's PATH, so it looks in
 /// fixed places instead.
 public enum RexLocator {

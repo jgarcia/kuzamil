@@ -11,7 +11,7 @@ struct RexPluginTests {
         return last
     }
 
-    @Test func summoningRefreshesTheSnapshotWithLsInspectPerSessionAndThreeCallsPerFocusedPane() async {
+    @Test func summoningListsTheHostsAndRefreshesTheSnapshotWithLsInspectPerSessionAndThreeCallsPerFocusedPane() async {
         let rex = FakeRexRunner()
         let plugin = RexPlugin(runner: rex)
 
@@ -20,7 +20,7 @@ struct RexPluginTests {
 
         #expect(Set(rex.calls) == F.snapshotCalls)
         #expect(rex.calls.count == F.snapshotCalls.count)
-        #expect(rex.calls.first == ["ls", "--json"])
+        #expect(rex.calls.filter { $0 != ["hosts", "--json"] }.first == ["ls", "--json"])
     }
 
     @Test func eachSummonRefreshesTheSnapshotAgain() async {

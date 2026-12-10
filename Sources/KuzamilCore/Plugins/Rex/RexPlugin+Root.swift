@@ -42,9 +42,10 @@ extension RexPlugin {
         return Result(
             id: session.id,
             title: session.label,
-            subtitle: "Rex session · \(count) \(count == 1 ? "tab" : "tabs")",
+            subtitle: subtitle("Rex session · \(count) \(count == 1 ? "tab" : "tabs")", on: session.host),
             icon: .symbol(name: "rectangle.stack"),
-            actions: .available(primary: goToSession, secondary: [.command: showTabs, .option: runInRexHere])
+            extraMatchFields: session.host.map { [$0] } ?? [],
+            actions: .available(primary: goToSession, secondary: secondary(showTabs, in: session))
         )
     }
 
@@ -54,13 +55,23 @@ extension RexPlugin {
         return Result(
             id: tab.id,
             title: pane?.title ?? tab.label,
-            subtitle: ([session.label] + (cwd.map { [$0] } ?? [])).joined(separator: " · "),
+            subtitle: subtitle(([session.label] + (cwd.map { [$0] } ?? [])).joined(separator: " · "), on: session.host),
             icon: .symbol(name: "terminal"),
             // The focused pane's title is matched as the title itself.
-            extraMatchFields: [session.label, tab.label],
+            extraMatchFields: (session.host.map { [$0] } ?? []) + [session.label, tab.label],
             badge: pane?.programStatus.flatMap(claudeBadge),
-            actions: .available(primary: goToTab, secondary: [.command: showPanes, .option: runInRexHere])
+            actions: .available(primary: goToTab, secondary: secondary(showPanes, in: session))
         )
+    }
+
+    /// `subtitle`, after the label of the Host it's on, if any.
+    static func subtitle(_ subtitle: String, on host: String?) -> String {
+        host.map { "\($0) · \(subtitle)" } ?? subtitle
+    }
+
+    /// ⌘↩ shows `inside`; ⌥↩ is Run in Rex, which only runs locally.
+    private static func secondary(_ inside: Action, in session: RexSnapshot.Session) -> [Modifier: Action] {
+        session.host == nil ? [.command: inside, .option: runInRexHere] : [.command: inside]
     }
 
     /// Claude's state, as Claude Code reports it through program status (OSC 7501).
@@ -79,16 +90,25 @@ extension RexPlugin {
         var session: String
         var tab: String?
         var pane: String?
+        /// The Host the session lives on; nil for a local session.
+        var host: String?
     }
 
     /// ↩ on a session, tab or pane: selects the session in the Rex app (`do session.select`, which needs
-    /// Remote Control), focuses the tab or pane, fronts Rex and dismisses.
+    /// Remote Control), focuses the tab or pane, fronts Rex and dismisses. A Host's session is selected
+    /// through the Host, by this Mac's app client there.
     func goTo(_ result: Result) async -> Outcome {
         guard let target = await state.jumpTarget(of: result.id) else { return .stayOpen }
+        let rex = rex(on: target.host)
         do {
-            guard try await select(target.session) else { return .failed }
+            var app: String?
+            if let host = target.host {
+                app = try await thisMacsApp(on: host)
+                guard app != nil else { return .failed }
+            }
+            guard try await select(target.session, using: rex, as: app) else { return .failed }
             if let focus = target.pane ?? target.tab {
-                _ = try await runner.run(["focus", "-s", target.session, focus])
+                _ = try await rex.run(["focus", "-s", target.session, focus])
             }
         } catch {
             return .failed
@@ -97,15 +117,66 @@ extension RexPlugin {
         return .dismiss
     }
 
-    /// Shows `session` in the Rex app. Learns that Remote Control is off when the app refuses for that
-    /// reason, and that it's on when the app accepts; other failures say nothing about it.
-    func select(_ session: String) async throws(RexNotFound) -> Bool {
-        let select = try await runner.run(["do", "session.select", "session_id=\(session)"])
-        if select.exitCode == 0 {
-            await state.setRemoteControlOff(false)
-        } else if select.isRemoteControlOff {
-            await state.setRemoteControlOff(true)
+    /// The id `host` knows this Mac's Rex app by. Nothing links the app's client on this Mac's server to
+    /// its client on the Host but its label, the Mac's name, which the app gives every server. When the
+    /// app isn't connected to the Host, connects it, then waits a few seconds for it to show up there.
+    private func thisMacsApp(on host: String) async throws(RexNotFound) -> String? {
+        guard let label = try await appClients(using: runner).first?.label else { return nil }
+        func lookUp() async throws(RexNotFound) -> String? {
+            try await appClients(using: OnHost(runner: runner, host: host)).first { $0.label == label }?.id
         }
+        if let app = try await lookUp() { return app }
+        let connect = try await runner.run(["do", "client.host.connect", "host=\(host)"])
+        await learnRemoteControl(from: connect)
+        guard connect.exitCode == 0 else { return nil }
+        for attempt in 0..<12 {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(250)) }
+            if let app = try await lookUp() { return app }
+        }
+        return nil
+    }
+
+    private func appClients(using rex: any RexRunner) async throws(RexNotFound) -> [(id: String, label: String)] {
+        let output = try await rex.run(["client", "ls", "--json"])
+        guard output.exitCode == 0,
+              let listed = try? JSONDecoder().decode(ClientsJSON.self, from: Data(output.stdout.utf8))
+        else { return [] }
+        return listed.clients.compactMap { client in
+            guard client.info?.kind == "app", let label = client.info?.label else { return nil }
+            return (client.client_id, label)
+        }
+    }
+
+    /// Shows `session` in the Rex app, through `rex` and as the app client `client` (else the only one).
+    func select(_ session: String, using rex: any RexRunner, as client: String? = nil) async throws(RexNotFound) -> Bool {
+        let clientOption = client.map { ["-C", $0] } ?? []
+        let select = try await rex.run(clientOption + ["do", "session.select", "session_id=\(session)"])
+        await learnRemoteControl(from: select)
         return select.exitCode == 0
     }
+
+    /// Learns from the Rex app's answer to an action that Remote Control is off, when it refuses for that
+    /// reason, or on, when it accepts; other failures say nothing about it.
+    private func learnRemoteControl(from output: RexOutput) async {
+        if output.exitCode == 0 {
+            await state.setRemoteControlOff(false)
+        } else if output.isRemoteControlOff {
+            await state.setRemoteControlOff(true)
+        }
+    }
+}
+
+/// What `rex client ls --json` prints, as far as Kuzamil reads it.
+private struct ClientsJSON: Decodable {
+    struct Client: Decodable {
+        struct Info: Decodable {
+            var kind: String?
+            var label: String?
+        }
+
+        var client_id: String
+        var info: Info?
+    }
+
+    var clients: [Client]
 }

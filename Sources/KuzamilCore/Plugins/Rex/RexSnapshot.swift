@@ -11,6 +11,8 @@ struct RexSnapshot: Sendable {
         var activeTabID: String? = nil
         /// Whether a Rex app is attached to the session.
         var isShownInApp = false
+        /// The label of the Host the session lives on; nil for a local session.
+        var host: String? = nil
 
         var activeTab: Tab? {
             tabs.first { $0.id == activeTabID } ?? tabs.first
@@ -42,9 +44,34 @@ struct RexSnapshot: Sendable {
 
     var sessions: [Session]
 
-    /// The session the user is presumably looking at: the first one a Rex app is attached to, else the first.
+    /// The session the user is presumably looking at: the first local one a Rex app is attached to,
+    /// else the first local one.
     var currentSession: Session? {
-        sessions.first(where: \.isShownInApp) ?? sessions.first
+        localSessions.first(where: \.isShownInApp) ?? localSessions.first
+    }
+
+    var localSessions: [Session] {
+        sessions.filter { $0.host == nil }
+    }
+
+    /// This snapshot's sessions followed by those of `others`, in order.
+    func joining(_ others: [RexSnapshot]) -> RexSnapshot {
+        RexSnapshot(sessions: sessions + others.flatMap(\.sessions))
+    }
+
+    /// The labels of the Hosts `rex hosts` lists, in its order.
+    static func hostLabels(using runner: any RexRunner) async throws(RexNotFound) -> [String] {
+        let output = try await runner.run(["hosts", "--json"])
+        return (decode(HostsJSON.self, output)?.hosts ?? []).compactMap(\.host.label).filter { !$0.isEmpty }
+    }
+
+    /// The snapshot of `host`, through `rex -S <host>`, or nil if it doesn't answer within `timeout`.
+    static func load(onHost host: String, using runner: any RexRunner, within timeout: Duration) async -> RexSnapshot? {
+        await withDeadline(timeout) {
+            guard var snapshot = try? await load(using: OnHost(runner: runner, host: host)) else { return nil }
+            for index in snapshot.sessions.indices { snapshot.sessions[index].host = host }
+            return snapshot
+        }
     }
 
     /// Runs the snapshot calls: `ls`, then `session inspect` per session, then `process`, `title` and
@@ -141,6 +168,18 @@ struct RexSnapshot: Sendable {
 }
 
 // The JSON `rex` prints, as far as Kuzamil reads it.
+
+private struct HostsJSON: Decodable {
+    struct Entry: Decodable {
+        struct Host: Decodable {
+            var label: String?
+        }
+
+        var host: Host
+    }
+
+    var hosts: [Entry]
+}
 
 private struct LsJSON: Decodable {
     struct Entry: Decodable, Sendable {

@@ -46,18 +46,21 @@ extension RexPlugin {
         guard let session = snapshot.sessions.first(where: { $0.id == parameters[Self.sessionParameter] }),
               let tab = session.tabs.first(where: { $0.id == parameters[Self.tabParameter] })
         else { return [] }
-        guard let panes = try? await RexSnapshot.loadPanes(of: tab, session: session.id, using: runner) else {
+        guard let panes = try? await RexSnapshot.loadPanes(of: tab, session: session.id, using: rex(on: session.host)) else {
             return [Self.notFoundResult]
         }
         await state.setPanes(panes.map(\.id), of: session.id)
-        return await remoteControlNote() + zip(tab.panes, panes).map { ref, pane in Self.paneResult(pane, label: ref.label) }
+        return await remoteControlNote() + zip(tab.panes, panes).map { ref, pane in
+            Self.paneResult(pane, label: ref.label, host: session.host)
+        }
     }
 
-    private static func paneResult(_ pane: RexSnapshot.Pane, label: String) -> Result {
-        Result(
+    private static func paneResult(_ pane: RexSnapshot.Pane, label: String, host: String?) -> Result {
+        let cwd = pane.cwd.map { abbreviatingHome($0, home: pane.home) }
+        return Result(
             id: pane.id,
             title: pane.title ?? label,
-            subtitle: pane.cwd.map { abbreviatingHome($0, home: pane.home) },
+            subtitle: cwd.map { subtitle($0, on: host) } ?? host,
             icon: .symbol(name: "rectangle.split.2x1"),
             actions: .available(primary: focusPane)
         )

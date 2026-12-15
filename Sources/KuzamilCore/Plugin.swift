@@ -20,7 +20,8 @@ public protocol Plugin: AnyObject, Sendable {
 
     /// Called on every turned-on Plugin when the Launcher is summoned.
     func summoned() async
-    /// Called on every turned-on Plugin when the Launcher is dismissed.
+    /// Called on every turned-on Plugin as the Launcher's dismiss Reveal starts, before it finishes. To
+    /// act once the Launcher is off screen, wait `LauncherWindowController.closeDuration` (in the app).
     func dismissed() async
 
     /// Runs `action` on `result` (a Result this Plugin produced) and says what the Launcher does next.

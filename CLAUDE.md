@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues live in GitHub Issues for `jgarcia/kuzamil` (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues for `jgarcia/kuzamil` (via the `gh` CLI). Read `docs/agents/issue-tracker.md` before the first `gh` call: plain `gh issue view` prints nothing useful off a terminal.
 
 ### Triage labels
 

@@ -20,7 +20,8 @@ public protocol Plugin: AnyObject, Sendable {
 
     /// Called on every turned-on Plugin when the Launcher is summoned.
     func summoned() async
-    /// Called on every turned-on Plugin when the Launcher is dismissed.
+    /// Called on every turned-on Plugin as the Launcher's dismiss Reveal starts, before it finishes. To
+    /// act once the Launcher is off screen, wait `LauncherWindowController.closeDuration` (in the app).
     func dismissed() async
 
     /// Runs `action` on `result` (a Result this Plugin produced) and says what the Launcher does next.
@@ -73,6 +74,8 @@ public struct Command: Hashable, Sendable {
     public var id: String
     public var name: String
     public var icon: Icon?
+    /// Other words the Command can be found by besides its name ("reboot" for Restart).
+    public var extraMatchFields: [String]
     /// The search field's placeholder inside this Command's Scope ("Search files…").
     public var placeholder: String?
     /// Names of the parameters another Plugin's Action may pass when entering this Command's Scope.
@@ -86,6 +89,7 @@ public struct Command: Hashable, Sendable {
         id: String,
         name: String,
         icon: Icon? = nil,
+        extraMatchFields: [String] = [],
         placeholder: String? = nil,
         parameters: [String] = [],
         appearsAtRoot: Bool = true,
@@ -94,6 +98,7 @@ public struct Command: Hashable, Sendable {
         self.id = id
         self.name = name
         self.icon = icon
+        self.extraMatchFields = extraMatchFields
         self.placeholder = placeholder
         self.parameters = parameters
         self.appearsAtRoot = appearsAtRoot

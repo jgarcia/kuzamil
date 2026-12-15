@@ -39,7 +39,7 @@ A state of the **Launcher** in which a single **Plugin** answers what the user t
 _Avoid_: Mode, context
 
 **Command**:
-A named entry a **Plugin** declares, found by name and picked either to run at once or to enter a **Scope**. A Command may take parameters, so an **Action** of another **Plugin** can enter its **Scope** already set up.
+A named entry a **Plugin** declares, found by its name or by other words it answers to (such as "reboot" for Restart), and picked either to run at once or to enter a **Scope**. A Command may take parameters, so an **Action** of another **Plugin** can enter its **Scope** already set up.
 _Avoid_: Action, verb
 
 **Result**:

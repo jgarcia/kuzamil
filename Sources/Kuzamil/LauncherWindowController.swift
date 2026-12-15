@@ -11,7 +11,9 @@ private let log = Logger(subsystem: "kuzamil", category: "launcher")
 @MainActor
 final class LauncherWindowController {
     private static let openSpring = Animation.spring(response: 0.34, dampingFraction: 0.8)
-    private static let closeMotion = Animation.spring(duration: 0.3, bounce: 0)
+    /// How long the dismiss Reveal takes, in seconds.
+    nonisolated static let closeDuration = 0.3
+    private static let closeMotion = Animation.spring(duration: closeDuration, bounce: 0)
     private static let contentDelay: Duration = .milliseconds(80)
 
     private let launcher: Launcher

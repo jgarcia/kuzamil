@@ -18,3 +18,5 @@ Judgement calls for review. Mechanical rules (KuzamilCore stays headless, real a
 ## Hand-checked behaviour
 
 The Reveal, panel and window behaviour, focus return, the hotkey and the settings window UI have no automated check. A change touching `RevealView`, `LauncherWindowController` or `LauncherView` should say in its PR what to check by hand.
+
+A new or changed real adapter in `Sources/Kuzamil` (such as `LoginWindowSystemPower`) has no automated check either; its PR should say how to check it by hand.

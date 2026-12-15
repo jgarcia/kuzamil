@@ -1,0 +1,18 @@
+# Runs the repo's guardrail (layering rules, build, tests) on every PR and on main, so it doesn't
+# depend on each clone having set core.hooksPath.
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the runner's selected Xcode
+        run: echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+      - run: swift --version
+      - run: scripts/check.sh

@@ -1,7 +1,7 @@
 import Foundation
 
 /// `work`'s value, or nil if it takes longer than `timeout`. Doesn't wait for `work` to notice its
-/// cancellation: a `rex` call that hangs can't hold the caller up.
+/// cancellation: a `rex` call or a browser read that hangs can't hold the caller up.
 func withDeadline<T: Sendable>(
     _ timeout: Duration, _ work: @escaping @Sendable () async -> T?
 ) async -> T? {

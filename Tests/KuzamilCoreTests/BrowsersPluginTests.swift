@@ -1,0 +1,209 @@
+import Foundation
+import KuzamilCore
+import Testing
+
+/// A scripted set of browsers: which are running, what each holds, and every call made.
+final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
+    static let safariApp = "/Applications/Safari.app"
+
+    private let lock = NSLock()
+    private var running: [RunningBrowser]
+    private var windows: [String: [BrowserWindow]]
+    private var hanging: Set<String> = []
+    private var readDelay: Duration = .zero
+    private var gone: Set<BrowserTabAddress> = []
+    private var _calls: [String] = []
+
+    init(running: [RunningBrowser] = [RunningBrowser(browser: .safari, appPath: safariApp)], safari: [BrowserWindow] = []) {
+        self.running = running
+        windows = [Browser.safari.bundleID: safari]
+    }
+
+    /// "running", "read <bundle id>", "focus <bundle id> <window>/<tab>", "open <bundle id> <url>", in order.
+    var calls: [String] { lock.withLock { _calls } }
+
+    /// Reads of `browser` don't answer until cancelled, like a hung browser.
+    func hang(_ browser: Browser) { lock.withLock { _ = hanging.insert(browser.bundleID) } }
+
+    /// Reads take `delay` to answer, like a slow browser.
+    func answerReads(after delay: Duration) { lock.withLock { readDelay = delay } }
+
+    /// The tab at `address` has closed since the browser was read.
+    func close(_ address: BrowserTabAddress) { lock.withLock { _ = gone.insert(address) } }
+
+    private func record(_ call: String) { lock.withLock { _calls.append(call) } }
+
+    func runningBrowsers(among browsers: [Browser]) async -> [RunningBrowser] {
+        record("running")
+        return lock.withLock { running.filter { browsers.contains($0.browser) } }
+    }
+
+    func windows(of browser: Browser) async throws -> [BrowserWindow] {
+        record("read \(browser.bundleID)")
+        if lock.withLock({ hanging.contains(browser.bundleID) }) {
+            try? await Task.sleep(for: .seconds(60))
+        }
+        try? await Task.sleep(for: lock.withLock { readDelay })
+        return lock.withLock { windows[browser.bundleID] ?? [] }
+    }
+
+    func focus(_ tab: BrowserTabAddress, in browser: Browser) async -> Bool {
+        record("focus \(browser.bundleID) \(tab.windowID)/\(tab.tabIndex)")
+        return lock.withLock { !gone.contains(tab) }
+    }
+
+    func open(_ url: String, in browser: Browser) async {
+        record("open \(browser.bundleID) \(url)")
+    }
+}
+
+func browserWindow(_ id: String, private isPrivate: Bool = false, _ tabs: [(title: String, url: String)]) -> BrowserWindow {
+    BrowserWindow(id: id, isPrivate: isPrivate, tabs: tabs.map { BrowserWindow.Tab(title: $0.title, url: $0.url) }, currentTab: 0)
+}
+
+struct BrowsersPluginTests {
+    static let issues = (title: "Issues · jgarcia/kuzamil", url: "https://github.com/jgarcia/kuzamil/issues")
+    static let docs = (title: "Agents · Rex Docs", url: "https://www.superlogical.com/rex/docs/automate/agent-skill")
+
+    func rootResults(_ plugin: BrowsersPlugin, _ text: String = "a") async -> [Result] {
+        var last: [Result] = []
+        for await batch in plugin.results(for: Query(text: text)) { last = batch.results }
+        return last
+    }
+
+    @Test func eachOpenSafariTabIsABrowserTabAtTheRootTitledByItsPageAndSubtitledBySafariAndItsURL() async throws {
+        let plugin = BrowsersPlugin(adapter: FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues, Self.docs])]))
+
+        await plugin.summoned()
+        let results = await rootResults(plugin)
+
+        #expect(plugin.answersAtRoot)
+        #expect(results.map(\.title) == ["Issues · jgarcia/kuzamil", "Agents · Rex Docs"])
+        let tab = try #require(results.first)
+        #expect(tab.id == "com.apple.Safari https://github.com/jgarcia/kuzamil/issues")
+        #expect(tab.subtitle == "Safari · github.com/jgarcia/kuzamil/issues")
+        #expect(tab.icon == .fileIcon(path: "/Applications/Safari.app"))
+        #expect(tab.extraMatchFields == ["https://github.com/jgarcia/kuzamil/issues", "Safari"])
+        #expect(tab.action(for: nil)?.label == "Go to Browser Tab")
+    }
+
+    @Test(arguments: ["superlogical", "safari"])
+    @MainActor func aBrowserTabIsFoundByPartOfItsURLOrByItsBrowsersName(text: String) async throws {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.docs])])
+        let launcher = Launcher(registry: PluginRegistry([BrowsersPlugin(adapter: adapter)]))
+
+        launcher.summon()
+        launcher.setQuery(text)
+
+        try await eventually { launcher.results.map(\.result.title) == [Self.docs.title] }
+    }
+
+    @Test func aBrowserTabWithNoTitleIsTitledByItsURL() async {
+        let plugin = BrowsersPlugin(adapter: FakeBrowserAdapter(safari: [browserWindow("w1", [("", "https://example.com/")])]))
+
+        #expect(await rootResults(plugin).map(\.title) == ["https://example.com/"])
+    }
+
+    @Test func whenSafariIsNotRunningItIsNeverReadAndContributesNoBrowserTabs() async {
+        let adapter = FakeBrowserAdapter(running: [], safari: [browserWindow("w1", [Self.issues])])
+        let plugin = BrowsersPlugin(adapter: adapter)
+
+        await plugin.summoned()
+        let results = await rootResults(plugin)
+
+        #expect(results.isEmpty)
+        #expect(adapter.calls == ["running"])
+    }
+
+    @Test func aBrowserTabInAPrivateWindowIsNeverAResult() async {
+        let plugin = BrowsersPlugin(adapter: FakeBrowserAdapter(safari: [
+            browserWindow("private", private: true, [("Secret", "https://example.com/secret")]),
+            browserWindow("w2", [Self.issues]),
+        ]))
+
+        #expect(await rootResults(plugin).map(\.title) == [Self.issues.title])
+    }
+
+    @Test func eachSummonReadsSafariAgain() async {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])])
+        let plugin = BrowsersPlugin(adapter: adapter)
+
+        await plugin.summoned()
+        _ = await rootResults(plugin, "a")
+        _ = await rootResults(plugin, "ab") // typing filters this summon's read
+        await plugin.dismissed()
+        await plugin.summoned()
+        _ = await rootResults(plugin, "a")
+
+        #expect(adapter.calls == ["running", "read com.apple.Safari", "running", "read com.apple.Safari"])
+    }
+
+    @Test func aSafariThatMissesTheDeadlineContributesNothing() async {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])])
+        adapter.hang(.safari)
+        let plugin = BrowsersPlugin(adapter: adapter, readTimeout: .milliseconds(50))
+
+        let started = ContinuousClock.now
+        let results = await rootResults(plugin)
+
+        #expect(results.isEmpty)
+        #expect(ContinuousClock.now - started < .seconds(1))
+    }
+
+    @Test @MainActor func otherPluginsResultsNeverWaitForSafariAndItsBrowserTabsStreamIn() async throws {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])])
+        adapter.answerReads(after: .milliseconds(200))
+        let apps = FakePlugin(id: "apps", results: [result("app", "Issue Tracker")])
+        let launcher = Launcher(registry: PluginRegistry([BrowsersPlugin(adapter: adapter, readTimeout: .seconds(2)), apps]))
+
+        launcher.summon()
+        launcher.setQuery("issue")
+        try await eventually(timeout: 0.15) { launcher.results.map(\.result.id) == ["app"] }
+        try await eventually { launcher.results.count == 2 }
+
+        #expect(Set(launcher.results.map(\.result.title)) == ["Issue Tracker", Self.issues.title])
+    }
+
+    @Test @MainActor func aTurnedOffBrowsersPluginContributesNoBrowserTabs() async throws {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])])
+        let apps = FakePlugin(id: "apps", results: [result("app", "Issue Tracker")])
+        let launcher = Launcher(registry: PluginRegistry([BrowsersPlugin(adapter: adapter), apps], isTurnedOn: { $0 != "browsers" }))
+
+        launcher.summon()
+        launcher.setQuery("issue")
+        try await eventually { !launcher.results.isEmpty }
+        try await settle()
+
+        #expect(launcher.results.map(\.result.id) == ["app"])
+        #expect(adapter.calls.isEmpty)
+    }
+
+    // MARK: Going to a Browser Tab
+
+    func goTo(_ title: String, _ adapter: FakeBrowserAdapter) async throws -> (Outcome, [String]) {
+        let plugin = BrowsersPlugin(adapter: adapter)
+        let tab = try #require(await rootResults(plugin).first { $0.title == title })
+        let before = adapter.calls.count
+        let outcome = await plugin.perform(tab, action: try #require(tab.action(for: nil)))
+        return (outcome, Array(adapter.calls.dropFirst(before)))
+    }
+
+    @Test func goToBrowserTabFocusesTheTabInItsWindowAndDismisses() async throws {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues]), browserWindow("w2", [Self.docs])])
+
+        let (outcome, calls) = try await goTo(Self.docs.title, adapter)
+
+        #expect(calls == ["focus com.apple.Safari w2/0"])
+        #expect(outcome == .dismiss)
+    }
+
+    @Test func goToABrowserTabThatHasClosedOpensItsURLInANewSafariTabAndDismisses() async throws {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues, Self.docs])])
+        adapter.close(BrowserTabAddress(windowID: "w1", tabIndex: 1, url: Self.docs.url))
+
+        let (outcome, calls) = try await goTo(Self.docs.title, adapter)
+
+        #expect(calls == ["focus com.apple.Safari w1/1", "open com.apple.Safari \(Self.docs.url)"])
+        #expect(outcome == .dismiss)
+    }
+}

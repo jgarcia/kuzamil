@@ -34,6 +34,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>Kuzamil reads the tabs open in your browser and brings the one you pick to the front.</string>
 </dict>
 </plist>
 PLIST

@@ -43,13 +43,17 @@ public final class BrowsersPlugin: Plugin {
     }
 
     /// ↩ on a Browser Tab: brings the tab to the front, or opens its URL in a new tab if it has closed
-    /// since the summon's read. Either way the Launcher dismisses.
+    /// since the summon's read, and dismisses. Fails if the browser couldn't be asked.
     public func perform(_ result: Result, action: Action) async -> Outcome {
         guard action.id == Self.goToBrowserTab.id, let (browser, tab) = await state.tab(result.id) else { return .stayOpen }
-        if await !adapter.focus(tab.address, in: browser) {
-            await adapter.open(tab.url, in: browser)
+        do {
+            if try await !adapter.focus(tab.address, in: browser) {
+                await adapter.open(tab.url, in: browser)
+            }
+            return .dismiss
+        } catch {
+            return .failed
         }
-        return .dismiss
     }
 
     private static func results(of read: BrowserRead) -> [Result] {
@@ -57,9 +61,9 @@ public final class BrowsersPlugin: Plugin {
             Result(
                 id: tab.id,
                 title: tab.title.isEmpty ? tab.url : tab.title,
-                subtitle: "\(read.browser.browser.displayName) · \(withoutScheme(tab.url))",
-                icon: .fileIcon(path: read.browser.appPath),
-                extraMatchFields: [tab.url, read.browser.browser.displayName],
+                subtitle: "\(read.running.browser.displayName) · \(withoutScheme(tab.url))",
+                icon: .fileIcon(path: read.running.appPath),
+                extraMatchFields: [tab.url, read.running.browser.displayName],
                 actions: .available(primary: goToBrowserTab)
             )
         }
@@ -71,7 +75,7 @@ public final class BrowsersPlugin: Plugin {
 
     /// One browser's Browser Tabs, as read this summon.
     struct BrowserRead: Sendable {
-        var browser: RunningBrowser
+        var running: RunningBrowser
         var tabs: [OpenBrowserTab]
     }
 
@@ -99,7 +103,7 @@ public final class BrowsersPlugin: Plugin {
                     Task {
                         await withDeadline(readTimeout) {
                             guard let windows = try? await adapter.windows(of: running.browser) else { return nil }
-                            return BrowserRead(browser: running, tabs: OpenBrowserTab.list(in: windows, of: running.browser))
+                            return BrowserRead(running: running, tabs: OpenBrowserTab.list(in: windows, of: running.browser))
                         }
                     }
                 }
@@ -113,13 +117,13 @@ public final class BrowsersPlugin: Plugin {
         /// The reads that have answered so far, again each time another answers.
         func reads() async -> AsyncStream<[BrowserRead]> {
             refreshIfStale()
-            let browsers = await loading?.value ?? []
+            let reads = await loading?.value ?? []
             return AsyncStream { continuation in
                 let task = Task {
-                    var answered = [BrowserRead?](repeating: nil, count: browsers.count)
+                    var answered = [BrowserRead?](repeating: nil, count: reads.count)
                     await withTaskGroup(of: (Int, BrowserRead?).self) { group in
-                        for (index, browser) in browsers.enumerated() {
-                            group.addTask { (index, await browser.value) }
+                        for (index, read) in reads.enumerated() {
+                            group.addTask { (index, await read.value) }
                         }
                         for await (index, read) in group where read != nil {
                             answered[index] = read
@@ -134,9 +138,9 @@ public final class BrowsersPlugin: Plugin {
 
         /// The Browser Tab with `id` from this summon's reads, and the browser it's in.
         func tab(_ id: String) async -> (browser: Browser, tab: OpenBrowserTab)? {
-            for browser in await loading?.value ?? [] {
-                if let read = await browser.value, let tab = read.tabs.first(where: { $0.id == id }) {
-                    return (read.browser.browser, tab)
+            for reading in await loading?.value ?? [] {
+                if let read = await reading.value, let tab = read.tabs.first(where: { $0.id == id }) {
+                    return (read.running.browser, tab)
                 }
             }
             return nil

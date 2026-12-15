@@ -12,6 +12,7 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
     private var hanging: Set<String> = []
     private var readDelay: Duration = .zero
     private var gone: Set<BrowserTabAddress> = []
+    private var focusFails = false
     private var _calls: [String] = []
 
     init(running: [RunningBrowser] = [RunningBrowser(browser: .safari, appPath: safariApp)], safari: [BrowserWindow] = []) {
@@ -27,6 +28,9 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
 
     /// Reads take `delay` to answer, like a slow browser.
     func answerReads(after delay: Duration) { lock.withLock { readDelay = delay } }
+
+    /// Focusing fails, as when Safari refuses or doesn't answer.
+    func failFocus() { lock.withLock { focusFails = true } }
 
     /// The tab at `address` has closed since the browser was read.
     func close(_ address: BrowserTabAddress) { lock.withLock { _ = gone.insert(address) } }
@@ -47,8 +51,9 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         return lock.withLock { windows[browser.bundleID] ?? [] }
     }
 
-    func focus(_ tab: BrowserTabAddress, in browser: Browser) async -> Bool {
+    func focus(_ tab: BrowserTabAddress, in browser: Browser) async throws -> Bool {
         record("focus \(browser.bundleID) \(tab.windowID)/\(tab.tabIndex)")
+        if lock.withLock({ focusFails }) { throw FocusFailed() }
         return lock.withLock { !gone.contains(tab) }
     }
 
@@ -57,8 +62,12 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
     }
 }
 
-func browserWindow(_ id: String, private isPrivate: Bool = false, _ tabs: [(title: String, url: String)]) -> BrowserWindow {
-    BrowserWindow(id: id, isPrivate: isPrivate, tabs: tabs.map { BrowserWindow.Tab(title: $0.title, url: $0.url) }, currentTab: 0)
+struct FocusFailed: Error {}
+
+func browserWindow(
+    _ id: String, private isPrivate: Bool = false, current: Int? = 0, _ tabs: [(title: String, url: String)]
+) -> BrowserWindow {
+    BrowserWindow(id: id, isPrivate: isPrivate, tabs: tabs.map { BrowserWindow.Tab(title: $0.title, url: $0.url) }, currentTab: current)
 }
 
 struct BrowsersPluginTests {
@@ -102,6 +111,30 @@ struct BrowsersPluginTests {
         let plugin = BrowsersPlugin(adapter: FakeBrowserAdapter(safari: [browserWindow("w1", [("", "https://example.com/")])]))
 
         #expect(await rootResults(plugin).map(\.title) == ["https://example.com/"])
+    }
+
+    @Test func browserTabsOnTheSamePageAcrossWindowsShowAsOneResultThatGoesToTheFrontmostWindowsCopy() async throws {
+        let adapter = FakeBrowserAdapter(safari: [
+            browserWindow("front", [(Self.issues.title, Self.issues.url + "#open")]),
+            browserWindow("back", [Self.docs, Self.issues, ("Search", Self.issues.url + "?q=bug")]),
+        ])
+        let plugin = BrowsersPlugin(adapter: adapter)
+
+        let results = await rootResults(plugin)
+
+        #expect(results.map(\.id) == [
+            "com.apple.Safari \(Self.issues.url)",
+            "com.apple.Safari \(Self.docs.url)",
+            "com.apple.Safari \(Self.issues.url)?q=bug",
+        ])
+        _ = await plugin.perform(results[0], action: try #require(results[0].action(for: nil)))
+        #expect(adapter.calls.last == "focus com.apple.Safari front/0")
+    }
+
+    @Test func aBlankSafariTabIsNotABrowserTab() async {
+        let plugin = BrowsersPlugin(adapter: FakeBrowserAdapter(safari: [browserWindow("w1", [("", ""), Self.issues])]))
+
+        #expect(await rootResults(plugin).map(\.title) == [Self.issues.title])
     }
 
     @Test func whenSafariIsNotRunningItIsNeverReadAndContributesNoBrowserTabs() async {
@@ -205,5 +238,15 @@ struct BrowsersPluginTests {
 
         #expect(calls == ["focus com.apple.Safari w1/1", "open com.apple.Safari \(Self.docs.url)"])
         #expect(outcome == .dismiss)
+    }
+
+    @Test func whenFocusingFailsGoToBrowserTabFailsWithoutOpeningAnotherTab() async throws {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])])
+        adapter.failFocus()
+
+        let (outcome, calls) = try await goTo(Self.issues.title, adapter)
+
+        #expect(calls == ["focus com.apple.Safari w1/0"])
+        #expect(outcome == .failed)
     }
 }

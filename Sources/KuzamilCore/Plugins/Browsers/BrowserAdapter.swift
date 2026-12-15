@@ -78,6 +78,11 @@ public struct BrowserTabAddress: Hashable, Sendable {
         self.tabIndex = tabIndex
         self.url = url
     }
+
+    /// The URL without its `#fragment` (the query string kept): the page the tab is on, whichever anchor.
+    public var pageURL: String {
+        url.firstIndex(of: "#").map { String(url[..<$0]) } ?? url
+    }
 }
 
 /// The Browsers Plugin's outside dependency: running browsers, read and driven over Apple Events.
@@ -87,8 +92,8 @@ public protocol BrowserAdapter: Sendable {
     /// The browser's windows, frontmost first. Throws when the browser can't be read.
     func windows(of browser: Browser) async throws -> [BrowserWindow]
     /// Selects the tab, raises and un-minimizes its window, and activates the browser. False if the tab
-    /// has gone.
-    func focus(_ tab: BrowserTabAddress, in browser: Browser) async -> Bool
+    /// has gone; throws if the browser couldn't be asked.
+    func focus(_ tab: BrowserTabAddress, in browser: Browser) async throws -> Bool
     /// Opens `url` in a new tab of the browser, and activates it.
     func open(_ url: String, in browser: Browser) async
 }

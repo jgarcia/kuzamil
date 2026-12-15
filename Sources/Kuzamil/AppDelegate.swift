@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppsPlugin(catalog: SystemAppCatalog()),
             FilesPlugin(spotlight: SystemSpotlightQuery(), workspace: SystemFileWorkspace(), homeFolder: NSHomeDirectory()),
             RexPlugin(runner: ProcessRexRunner(), bringRexToFront: bringRexToFront),
+            SystemPlugin(power: LoginWindowSystemPower()),
             KuzamilPlugin(app: SystemKuzamilApp { [weak self] in self?.settings?.show() }),
         ], settings: pluginSettings)
         settings = SettingsWindowController(registry: registry, pluginSettings: pluginSettings, history: history)

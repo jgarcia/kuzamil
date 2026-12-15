@@ -19,6 +19,20 @@ struct CommandTests {
         #expect(launcher.results[1].result.icon == .symbol(name: "gear"))
     }
 
+    @Test func aCommandIsAlsoFoundByOtherWordsItAnswersToOneTierBelowItsName() async throws {
+        let restart = Command(id: "restart", name: "Restart", extraMatchFields: ["reboot"], kind: .runsAtOnce)
+        let plugin = FakePlugin(results: [result("rebase", "Rebase Helper")], commands: [restart])
+        let launcher = Launcher(registry: PluginRegistry([plugin]))
+
+        launcher.summon()
+        launcher.setQuery("reb")
+
+        try await eventually { launcher.results.count == 2 }
+        // A prefix hit on the other word ranks one tier below a prefix hit on a title.
+        #expect(launcher.results.map(\.result.title) == ["Rebase Helper", "Restart"])
+        #expect(launcher.results[1].command == restart)
+    }
+
     @Test func pickingARunAtOnceCommandRunsItAndFollowsThePluginsOutcome() async throws {
         let plugin = FakePlugin(results: [result("quick", "Quicktime")], commands: [command("quit", "Quit Kuzamil")])
         let launcher = Launcher(registry: PluginRegistry([plugin]))

@@ -21,7 +21,10 @@ public struct LauncherResult: Hashable, Sendable, Identifiable {
         case .runsAtOnce: Action(id: "run", label: "Run")
         case .entersScope: Action(id: "enter", label: "Open")
         }
-        self.result = Result(id: command.id, title: command.name, icon: command.icon, actions: .available(primary: action))
+        self.result = Result(
+            id: command.id, title: command.name, icon: command.icon,
+            extraMatchFields: command.extraMatchFields, actions: .available(primary: action)
+        )
     }
 
     public struct ID: Hashable, Sendable {

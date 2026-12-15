@@ -99,15 +99,20 @@ struct SystemPluginTests {
         #expect(outcome == .dismiss)
     }
 
-    @Test func whenTheSystemRefusesTheActionFailsSoTheLauncherStaysOpenAndBeeps() async throws {
-        let plugin = SystemPlugin(power: power)
+    @Test @MainActor func whenTheSystemRefusesTheActionFailsSoTheLauncherStaysOpenAndBeeps() async throws {
         power.accepts = false
-        let confirm = try await confirmResult(plugin, for: "Restart")
+        let launcher = Launcher(registry: PluginRegistry([SystemPlugin(power: power)]))
 
-        let outcome = await plugin.perform(confirm, action: try #require(confirm.action(for: nil)))
+        launcher.summon()
+        launcher.setQuery("Restart")
+        try await eventually { launcher.selectedResult?.result.title == "Restart" }
+        launcher.handle(.enter())
+        try await eventually { launcher.results.map(\.result.title) == ["Restart Now"] }
+        launcher.handle(.enter())
+        try await eventually { launcher.beeps == 1 }
 
         #expect(power.calls == ["restart"])
-        #expect(outcome == .failed)
+        #expect(launcher.isOpen)
     }
 
     @Test @MainActor func rebootFindsRestartAndReturnTwiceRestartsTheMac() async throws {

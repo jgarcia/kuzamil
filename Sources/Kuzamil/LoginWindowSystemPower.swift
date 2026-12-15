@@ -6,8 +6,8 @@ import os
 /// `loginwindow` (Technical Q&A QA1134). Restart, shut down and log out quit apps the normal way, so an
 /// app with unsaved changes can still cancel.
 struct LoginWindowSystemPower: SystemPower {
-    /// How long the Launcher's dismiss Reveal takes, plus a little, so the Mac doesn't sleep mid-Reveal.
-    private static let dismissRevealDuration = Duration.milliseconds(400)
+    /// The Launcher's dismiss Reveal, plus a little, so the Mac doesn't sleep mid-Reveal.
+    private static let dismissRevealDuration = Duration.seconds(LauncherWindowController.closeDuration) + .milliseconds(100)
     private static let log = Logger(subsystem: "kuzamil", category: "system")
 
     func sleep() async -> Bool {

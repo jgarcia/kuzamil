@@ -28,7 +28,7 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         windows = [Browser.safari.bundleID: safari, Browser.chrome.bundleID: chrome]
     }
 
-    /// "running", "read <bundle id>", "focus <bundle id> <window>/<tab>", "open <bundle id> <url>", in order.
+    /// "running", "read <bundle id>", "focus <bundle id> <window>/<tab>", "open <bundle id> <url>", "copy <text>", in order.
     var calls: [String] { lock.withLock { _calls } }
 
     /// Reads of `browser` don't answer until cancelled, like a hung browser.
@@ -75,9 +75,18 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
     func open(_ url: String, in browser: Browser) async {
         record("open \(browser.bundleID) \(url)")
     }
+
+    func copyToPasteboard(_ text: String) async {
+        record("copy \(text)")
+    }
 }
 
 struct FocusFailed: Error {}
+
+extension Launcher {
+    /// The Results shown that aren't Commands, such as Browser Tabs.
+    var browserTabs: [LauncherResult] { results.filter { $0.command == nil } }
+}
 
 func browserWindow(
     _ id: String, private isPrivate: Bool = false, current: Int? = 0, _ tabs: [(title: String, url: String)]
@@ -137,7 +146,7 @@ struct BrowsersPluginTests {
         launcher.summon()
         launcher.setQuery("chrome")
 
-        try await eventually { launcher.results.map(\.result.title) == [Self.docs.title] }
+        try await eventually { launcher.browserTabs.map(\.result.title) == [Self.docs.title] }
     }
 
     @Test(arguments: ["superlogical", "safari"])
@@ -148,7 +157,7 @@ struct BrowsersPluginTests {
         launcher.summon()
         launcher.setQuery(text)
 
-        try await eventually { launcher.results.map(\.result.title) == [Self.docs.title] }
+        try await eventually { launcher.browserTabs.map(\.result.title) == [Self.docs.title] }
     }
 
     @Test func aBrowserTabWithNoTitleIsTitledByItsURL() async {
@@ -247,9 +256,9 @@ struct BrowsersPluginTests {
 
         launcher.summon()
         launcher.setQuery("o")
-        try await eventually { launcher.results.map(\.result.title) == [Self.docs.title] }
+        try await eventually { launcher.browserTabs.map(\.result.title) == [Self.docs.title] }
         adapter.release(.safari)
-        try await eventually { launcher.results.count == 2 }
+        try await eventually { launcher.browserTabs.count == 2 }
     }
 
     @Test func aBrowserTabInAChromeIncognitoWindowIsNeverAResult() async {
@@ -336,5 +345,78 @@ struct BrowsersPluginTests {
 
         #expect(calls == ["focus com.apple.Safari w1/0"])
         #expect(outcome == .failed)
+    }
+
+    // MARK: Copying a Browser Tab's URL
+
+    @Test func commandReturnOnABrowserTabCopiesItsFullURLAndDismissesWithoutVisitingIt() async throws {
+        let anchored = (title: Self.issues.title, url: Self.issues.url + "?q=bug#comment-3")
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [anchored])])
+        let plugin = BrowsersPlugin(adapter: adapter)
+        let tab = try #require(await rootResults(plugin).first)
+        let copy = try #require(tab.action(for: .command))
+
+        let before = adapter.calls.count
+        let outcome = await plugin.perform(tab, action: copy)
+
+        #expect(copy.label == "Copy URL")
+        #expect(Array(adapter.calls.dropFirst(before)) == ["copy \(anchored.url)"])
+        #expect(outcome == .dismiss)
+    }
+
+    @Test func noActionOnABrowserTabClosesIt() async throws {
+        let plugin = BrowsersPlugin(adapter: FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])]))
+        let tab = try #require(await rootResults(plugin).first)
+
+        guard case let .available(primary, secondary) = tab.actions else { Issue.record("no Actions"); return }
+        #expect([primary.label] + Modifier.allCases.compactMap { secondary[$0]?.label } == ["Go to Browser Tab", "Copy URL"])
+    }
+
+    // MARK: The Browser Tabs Scope
+
+    @Test(arguments: ["browser", "tabs", "safari", "chrome"])
+    @MainActor func theBrowserTabsCommandAnswersAtTheRootToTabsSafariAndChromeAndEntersItsScope(text: String) async throws {
+        let launcher = Launcher(registry: PluginRegistry([BrowsersPlugin(adapter: FakeBrowserAdapter(safari: []))]))
+
+        launcher.summon()
+        launcher.setQuery(text)
+        try await eventually { launcher.results.contains { $0.command?.name == "Browser Tabs" } }
+        while launcher.selectedResult?.command?.name != "Browser Tabs" { launcher.handle(.down) }
+        launcher.handle(.enter())
+
+        try await eventually { launcher.breadcrumb == ["Browser Tabs"] }
+        #expect(launcher.placeholder == "Search tabs…")
+    }
+
+    static let browserTabsScope = ScopeTarget(pluginID: "browsers", commandID: "browser-tabs")
+
+    @Test func theBrowserTabsScopeListsEveryBrowserTabWithTheSameActionsAsAtTheRoot() async throws {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])], chrome: [browserWindow("1", [Self.docs])])
+        let plugin = BrowsersPlugin(adapter: adapter)
+        let atRoot = await rootResults(plugin)
+
+        var inScope: [Result] = []
+        for await batch in plugin.results(for: Query(text: "", scope: Self.browserTabsScope)) { inScope = batch.results }
+
+        #expect(inScope.map(\.title) == [Self.issues.title, Self.docs.title])
+        #expect(inScope == atRoot)
+        let chromeTab = try #require(inScope.last)
+        _ = await plugin.perform(chromeTab, action: try #require(chromeTab.action(for: nil)))
+        #expect(adapter.calls.last == "focus com.google.Chrome 1/0")
+    }
+
+    @Test @MainActor func insideTheBrowserTabsScopeTypingMatchesBrowserTabsAsAtTheRoot() async throws {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])], chrome: [browserWindow("1", [Self.docs])])
+        let apps = FakePlugin(id: "apps", results: [result("app", "Chrome Remote Desktop")])
+        let launcher = Launcher(registry: PluginRegistry([BrowsersPlugin(adapter: adapter), apps]))
+        launcher.summon()
+        launcher.setQuery("tabs")
+        try await eventually { launcher.selectedResult?.command?.name == "Browser Tabs" }
+        launcher.handle(.enter())
+        try await eventually { launcher.results.count == 2 }
+
+        launcher.setQuery("chrome")
+
+        try await eventually { launcher.results.map(\.result.title) == [Self.docs.title] }
     }
 }

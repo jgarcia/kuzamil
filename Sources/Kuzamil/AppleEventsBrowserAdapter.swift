@@ -2,13 +2,17 @@ import AppKit
 import KuzamilCore
 import os
 
-/// Reads and drives running browsers with the AppleScript in `SafariScripting`. Scripts run one at a
-/// time on their own queue (`NSAppleScript` isn't safe to use from several threads at once), each giving
-/// up after a couple of seconds so a hung browser can't hold the queue for long; the Plugin's own
-/// deadline is much shorter. A focus can wait behind a hung read for those seconds.
+/// Reads and drives running browsers with the AppleScript in `SafariScripting` and `ChromiumScripting`.
+/// Each browser's scripts run one at a time on that browser's own queue, so browsers are read in parallel
+/// and a hung one never holds up another's read (AppleScript has been thread-safe since macOS 10.6;
+/// each script gets its own `NSAppleScript`). Each script gives up after a couple of seconds so a hung
+/// browser can't hold its queue for long; the Plugin's own deadline is much shorter. A focus can wait
+/// behind a hung read of the same browser for those seconds.
 final class AppleEventsBrowserAdapter: BrowserAdapter, @unchecked Sendable {
     private static let log = Logger(subsystem: "kuzamil", category: "browsers")
-    private let queue = DispatchQueue(label: "kuzamil.browsers.applescript")
+    private let queues = Dictionary(uniqueKeysWithValues: Browser.supported.map {
+        ($0.bundleID, DispatchQueue(label: "kuzamil.browsers.applescript.\($0.bundleID)"))
+    })
 
     struct ScriptFailed: Error {
         var message: String
@@ -29,8 +33,8 @@ final class AppleEventsBrowserAdapter: BrowserAdapter, @unchecked Sendable {
 
     func windows(of browser: Browser) async throws -> [BrowserWindow] {
         switch browser.dialect {
-        case .safari: return SafariScripting.windows(from: try await run(SafariScripting.readWindows(browser)))
-        case .chromium: throw ScriptFailed(message: "Chromium browsers aren't supported yet")
+        case .safari: return SafariScripting.windows(from: try await run(SafariScripting.readWindows(browser), in: browser))
+        case .chromium: return ChromiumScripting.windows(from: try await run(ChromiumScripting.readWindows(browser), in: browser))
         }
     }
 
@@ -38,8 +42,9 @@ final class AppleEventsBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         switch browser.dialect {
         case .safari:
             guard let script = SafariScripting.focus(tab, in: browser) else { return false }
-            return try await run(script).booleanValue
-        case .chromium: throw ScriptFailed(message: "Chromium browsers aren't supported yet")
+            return try await run(script, in: browser).booleanValue
+        case .chromium:
+            return try await run(ChromiumScripting.focus(tab, in: browser), in: browser).booleanValue
         }
     }
 
@@ -52,8 +57,9 @@ final class AppleEventsBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         _ = try? await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: configuration)
     }
 
-    private func run(_ source: String) async throws -> NSAppleEventDescriptor {
-        try await withCheckedThrowingContinuation { continuation in
+    private func run(_ source: String, in browser: Browser) async throws -> NSAppleEventDescriptor {
+        let queue = queues[browser.bundleID] ?? DispatchQueue(label: "kuzamil.browsers.applescript.\(browser.bundleID)")
+        return try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 var error: NSDictionary?
                 let result = NSAppleScript(source: source)?.executeAndReturnError(&error)

@@ -5,12 +5,13 @@ import Testing
 /// A scripted set of browsers: which are running, what each holds, and every call made.
 final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
     static let safariApp = "/Applications/Safari.app"
+    static let chromeApp = "/Applications/Google Chrome.app"
 
     private let lock = NSLock()
     private var running: [RunningBrowser]
     private var windows: [String: [BrowserWindow]]
     private var hanging: Set<String> = []
-    private var readDelay: Duration = .zero
+    private var readDelays: [String: Duration] = [:]
     private var gone: Set<BrowserTabAddress> = []
     private var focusFails = false
     private var _calls: [String] = []
@@ -20,14 +21,24 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         windows = [Browser.safari.bundleID: safari]
     }
 
+    /// Safari and Chrome both running.
+    init(safari: [BrowserWindow], chrome: [BrowserWindow]) {
+        running = [RunningBrowser(browser: .safari, appPath: Self.safariApp), RunningBrowser(browser: .chrome, appPath: Self.chromeApp)]
+        windows = [Browser.safari.bundleID: safari, Browser.chrome.bundleID: chrome]
+    }
+
     /// "running", "read <bundle id>", "focus <bundle id> <window>/<tab>", "open <bundle id> <url>", in order.
     var calls: [String] { lock.withLock { _calls } }
 
     /// Reads of `browser` don't answer until cancelled, like a hung browser.
     func hang(_ browser: Browser) { lock.withLock { _ = hanging.insert(browser.bundleID) } }
 
-    /// Reads take `delay` to answer, like a slow browser.
-    func answerReads(after delay: Duration) { lock.withLock { readDelay = delay } }
+    /// Reads take `delay` to answer, like a slow browser; of `browser` only, if given.
+    func answerReads(after delay: Duration, of browser: Browser? = nil) {
+        lock.withLock {
+            for each in browser.map({ [$0] }) ?? Browser.supported { readDelays[each.bundleID] = delay }
+        }
+    }
 
     /// Focusing fails, as when Safari refuses or doesn't answer.
     func failFocus() { lock.withLock { focusFails = true } }
@@ -47,7 +58,7 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         if lock.withLock({ hanging.contains(browser.bundleID) }) {
             try? await Task.sleep(for: .seconds(60))
         }
-        try? await Task.sleep(for: lock.withLock { readDelay })
+        try? await Task.sleep(for: lock.withLock { readDelays[browser.bundleID] ?? .zero })
         return lock.withLock { windows[browser.bundleID] ?? [] }
     }
 
@@ -94,6 +105,35 @@ struct BrowsersPluginTests {
         #expect(tab.icon == .fileIcon(path: "/Applications/Safari.app"))
         #expect(tab.extraMatchFields == ["https://github.com/jgarcia/kuzamil/issues", "Safari"])
         #expect(tab.action(for: nil)?.label == "Go to Browser Tab")
+    }
+
+    @Test func eachOpenChromeTabIsABrowserTabSubtitledByChromeWithChromesIcon() async throws {
+        let plugin = BrowsersPlugin(adapter: FakeBrowserAdapter(safari: [], chrome: [browserWindow("1", [Self.issues])]))
+
+        let tab = try #require(await rootResults(plugin).first)
+
+        #expect(tab.title == Self.issues.title)
+        #expect(tab.id == "com.google.Chrome https://github.com/jgarcia/kuzamil/issues")
+        #expect(tab.subtitle == "Chrome · github.com/jgarcia/kuzamil/issues")
+        #expect(tab.icon == .fileIcon(path: "/Applications/Google Chrome.app"))
+    }
+
+    @Test func theSamePageOpenInSafariAndInChromeIsTwoBrowserTabs() async {
+        let plugin = BrowsersPlugin(adapter: FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])], chrome: [browserWindow("1", [Self.issues])]))
+
+        #expect(await rootResults(plugin).map(\.subtitle) == [
+            "Safari · github.com/jgarcia/kuzamil/issues", "Chrome · github.com/jgarcia/kuzamil/issues",
+        ])
+    }
+
+    @Test @MainActor func typingChromeNarrowsToChromesBrowserTabs() async throws {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])], chrome: [browserWindow("1", [Self.docs])])
+        let launcher = Launcher(registry: PluginRegistry([BrowsersPlugin(adapter: adapter)]))
+
+        launcher.summon()
+        launcher.setQuery("chrome")
+
+        try await eventually { launcher.results.map(\.result.title) == [Self.docs.title] }
     }
 
     @Test(arguments: ["superlogical", "safari"])
@@ -183,6 +223,39 @@ struct BrowsersPluginTests {
         #expect(ContinuousClock.now - started < .seconds(1))
     }
 
+    @Test(arguments: [Browser.safari, Browser.chrome])
+    func aBrowserThatMissesTheDeadlineDoesntHoldBackTheOthersBrowserTabs(hung: Browser) async {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])], chrome: [browserWindow("1", [Self.docs])])
+        adapter.hang(hung)
+        let plugin = BrowsersPlugin(adapter: adapter, readTimeout: .milliseconds(50))
+
+        let started = ContinuousClock.now
+        let results = await rootResults(plugin)
+
+        #expect(results.map(\.title) == [hung == .safari ? Self.docs.title : Self.issues.title])
+        #expect(ContinuousClock.now - started < .seconds(1))
+    }
+
+    @Test @MainActor func aSlowBrowsersTabsStreamInAfterTheOthers() async throws {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])], chrome: [browserWindow("1", [Self.docs])])
+        adapter.answerReads(after: .milliseconds(300), of: .safari)
+        let launcher = Launcher(registry: PluginRegistry([BrowsersPlugin(adapter: adapter, readTimeout: .seconds(2))]))
+
+        launcher.summon()
+        launcher.setQuery("o")
+        try await eventually(timeout: 0.2) { launcher.results.map(\.result.title) == [Self.docs.title] }
+        try await eventually { launcher.results.count == 2 }
+    }
+
+    @Test func aBrowserTabInAChromeIncognitoWindowIsNeverAResult() async {
+        let plugin = BrowsersPlugin(adapter: FakeBrowserAdapter(safari: [], chrome: [
+            browserWindow("1", private: true, [("Secret", "https://example.com/secret")]),
+            browserWindow("2", [Self.docs]),
+        ]))
+
+        #expect(await rootResults(plugin).map(\.title) == [Self.docs.title])
+    }
+
     @Test @MainActor func otherPluginsResultsNeverWaitForSafariAndItsBrowserTabsStreamIn() async throws {
         let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])])
         adapter.answerReads(after: .milliseconds(200))
@@ -237,6 +310,16 @@ struct BrowsersPluginTests {
         let (outcome, calls) = try await goTo(Self.docs.title, adapter)
 
         #expect(calls == ["focus com.apple.Safari w1/1", "open com.apple.Safari \(Self.docs.url)"])
+        #expect(outcome == .dismiss)
+    }
+
+    @Test func goToAChromeBrowserTabFocusesItInChromeOrElseOpensItsURLThere() async throws {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])], chrome: [browserWindow("7", [Self.issues, Self.docs])])
+        adapter.close(BrowserTabAddress(windowID: "7", tabIndex: 1, url: Self.docs.url))
+
+        let (outcome, calls) = try await goTo(Self.docs.title, adapter)
+
+        #expect(calls == ["focus com.google.Chrome 7/1", "open com.google.Chrome \(Self.docs.url)"])
         #expect(outcome == .dismiss)
     }
 

@@ -19,10 +19,11 @@ public struct Browser: Hashable, Sendable {
     }
 
     public static let safari = Browser(bundleID: "com.apple.Safari", displayName: "Safari", dialect: .safari)
+    public static let chrome = Browser(bundleID: "com.google.Chrome", displayName: "Chrome", dialect: .chromium)
 
     /// The browsers the Plugin reads, in this order. A browser scripted like one already here (a Chromium
     /// fork) is one more line.
-    public static let supported = [safari]
+    public static let supported = [safari, chrome]
 }
 
 /// A supported browser that is running, and where its app bundle is (for its icon).

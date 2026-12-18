@@ -79,19 +79,8 @@ public enum SafariScripting {
     }
 
     /// `text` as an AppleScript string literal.
-    public static func quoted(_ text: String) -> String {
-        "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
-    }
+    public static func quoted(_ text: String) -> String { AppleScriptValues.quoted(text) }
 
-    private static let missingValue: FourCharCode = 0x6D73_6E67 // 'msng'
-
-    private static func text(_ descriptor: NSAppleEventDescriptor) -> String {
-        if descriptor.descriptorType == typeType, descriptor.typeCodeValue == missingValue { return "" }
-        return descriptor.stringValue ?? ""
-    }
-
-    private static func items(of list: NSAppleEventDescriptor) -> [NSAppleEventDescriptor] {
-        guard list.numberOfItems > 0 else { return [] }
-        return (1...list.numberOfItems).compactMap { list.atIndex($0) }
-    }
+    private static func text(_ descriptor: NSAppleEventDescriptor) -> String { AppleScriptValues.text(descriptor) }
+    private static func items(of list: NSAppleEventDescriptor) -> [NSAppleEventDescriptor] { AppleScriptValues.items(of: list) }
 }

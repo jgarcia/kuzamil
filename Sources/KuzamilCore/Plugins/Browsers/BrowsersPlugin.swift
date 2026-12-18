@@ -1,6 +1,7 @@
 import Foundation
 
-/// The Plugin that lists the Browser Tabs open in running browsers at the Root and brings one to the front.
+/// The Plugin that lists the Browser Tabs open in running browsers, at the Root and in its Browser Tabs
+/// Scope, and brings one to the front or copies its URL.
 /// Browsers are read once per summon, each in parallel and under a deadline, so a slow one never holds
 /// up the Launcher or the other browsers.
 public final class BrowsersPlugin: Plugin {
@@ -53,7 +54,7 @@ public final class BrowsersPlugin: Plugin {
         guard let (browser, tab) = await state.tab(result.id) else { return .stayOpen }
         switch action.id {
         case Self.copyURL.id:
-            await adapter.copyToPasteboard(tab.url)
+            await adapter.copyToClipboard(tab.url)
             return .dismiss
         case Self.goToBrowserTab.id:
             return await goTo(tab, in: browser)

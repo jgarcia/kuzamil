@@ -76,16 +76,16 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         record("open \(browser.bundleID) \(url)")
     }
 
-    func copyToPasteboard(_ text: String) async {
+    func copyToClipboard(_ text: String) async {
         record("copy \(text)")
     }
 }
 
 struct FocusFailed: Error {}
 
-extension Launcher {
-    /// The Results shown that aren't Commands, such as Browser Tabs.
-    var browserTabs: [LauncherResult] { results.filter { $0.command == nil } }
+fileprivate extension Launcher {
+    /// The Results shown that aren't Commands (here, the Browser Tabs).
+    var nonCommandResults: [LauncherResult] { results.filter { $0.command == nil } }
 }
 
 func browserWindow(
@@ -146,7 +146,7 @@ struct BrowsersPluginTests {
         launcher.summon()
         launcher.setQuery("chrome")
 
-        try await eventually { launcher.browserTabs.map(\.result.title) == [Self.docs.title] }
+        try await eventually { launcher.nonCommandResults.map(\.result.title) == [Self.docs.title] }
     }
 
     @Test(arguments: ["superlogical", "safari"])
@@ -157,7 +157,7 @@ struct BrowsersPluginTests {
         launcher.summon()
         launcher.setQuery(text)
 
-        try await eventually { launcher.browserTabs.map(\.result.title) == [Self.docs.title] }
+        try await eventually { launcher.nonCommandResults.map(\.result.title) == [Self.docs.title] }
     }
 
     @Test func aBrowserTabWithNoTitleIsTitledByItsURL() async {
@@ -256,9 +256,9 @@ struct BrowsersPluginTests {
 
         launcher.summon()
         launcher.setQuery("o")
-        try await eventually { launcher.browserTabs.map(\.result.title) == [Self.docs.title] }
+        try await eventually { launcher.nonCommandResults.map(\.result.title) == [Self.docs.title] }
         adapter.release(.safari)
-        try await eventually { launcher.browserTabs.count == 2 }
+        try await eventually { launcher.nonCommandResults.count == 2 }
     }
 
     @Test func aBrowserTabInAChromeIncognitoWindowIsNeverAResult() async {
@@ -381,7 +381,7 @@ struct BrowsersPluginTests {
         launcher.summon()
         launcher.setQuery(text)
         try await eventually { launcher.results.contains { $0.command?.name == "Browser Tabs" } }
-        while launcher.selectedResult?.command?.name != "Browser Tabs" { launcher.handle(.down) }
+        for _ in launcher.results where launcher.selectedResult?.command?.name != "Browser Tabs" { launcher.handle(.down) }
         launcher.handle(.enter())
 
         try await eventually { launcher.breadcrumb == ["Browser Tabs"] }
@@ -413,7 +413,7 @@ struct BrowsersPluginTests {
         launcher.setQuery("tabs")
         try await eventually { launcher.selectedResult?.command?.name == "Browser Tabs" }
         launcher.handle(.enter())
-        try await eventually { launcher.results.count == 2 }
+        try await eventually { launcher.results.map(\.result.title) == [Self.issues.title, Self.docs.title] }
 
         launcher.setQuery("chrome")
 

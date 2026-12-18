@@ -59,7 +59,7 @@ final class AppleEventsBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         _ = try? await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: configuration)
     }
 
-    func copyToPasteboard(_ text: String) async {
+    func copyToClipboard(_ text: String) async {
         await MainActor.run {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)

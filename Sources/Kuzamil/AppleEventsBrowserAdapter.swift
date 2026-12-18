@@ -2,12 +2,18 @@ import AppKit
 import KuzamilCore
 import os
 
-/// Reads and drives running browsers with the AppleScript in `SafariScripting`. Scripts run one at a
-/// time on their own queue (`NSAppleScript` isn't safe to use from several threads at once), each giving
-/// up after a couple of seconds so a hung browser can't hold the queue for long; the Plugin's own
-/// deadline is much shorter. A focus can wait behind a hung read for those seconds.
+/// Reads and drives running browsers with the scripts in `SafariScripting` and `ChromiumScripting`.
+///
+/// Each read runs in its own `osascript` process, so browsers are read truly in parallel and a hung one
+/// never holds up another: running `NSAppleScript` on several threads at once deadlocks now and then.
+/// A read's process is killed when the Plugin stops waiting for it, or after a couple of seconds.
+/// `osascript` is Kuzamil's child, so macOS still asks for and checks Kuzamil's Automation permission.
+///
+/// Focusing runs in process with `NSAppleScript`, one script at a time on a single queue, each giving up
+/// after a couple of seconds.
 final class AppleEventsBrowserAdapter: BrowserAdapter, @unchecked Sendable {
     private static let log = Logger(subsystem: "kuzamil", category: "browsers")
+    private static let readTimeout: Duration = .seconds(2)
     private let queue = DispatchQueue(label: "kuzamil.browsers.applescript")
 
     struct ScriptFailed: Error {
@@ -29,8 +35,8 @@ final class AppleEventsBrowserAdapter: BrowserAdapter, @unchecked Sendable {
 
     func windows(of browser: Browser) async throws -> [BrowserWindow] {
         switch browser.dialect {
-        case .safari: return SafariScripting.windows(from: try await run(SafariScripting.readWindows(browser)))
-        case .chromium: throw ScriptFailed(message: "Chromium browsers aren't supported yet")
+        case .safari: return try SafariScripting.windows(from: await read(SafariScripting.readWindows(browser)))
+        case .chromium: return try ChromiumScripting.windows(from: await read(ChromiumScripting.readWindows(browser)))
         }
     }
 
@@ -39,7 +45,8 @@ final class AppleEventsBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         case .safari:
             guard let script = SafariScripting.focus(tab, in: browser) else { return false }
             return try await run(script).booleanValue
-        case .chromium: throw ScriptFailed(message: "Chromium browsers aren't supported yet")
+        case .chromium:
+            return try await run(ChromiumScripting.focus(tab, in: browser)).booleanValue
         }
     }
 
@@ -50,6 +57,60 @@ final class AppleEventsBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         _ = try? await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: configuration)
+    }
+
+    /// Runs a JavaScript for Automation `source` in its own `osascript` process and answers what it
+    /// printed. Throws if it fails; kills it if the caller is cancelled or it outlasts `readTimeout`.
+    private func read(_ source: String) async throws -> Data {
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/osascript")
+        process.arguments = ["-l", "JavaScript", "-e", source]
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.standardOutput = stdout
+        process.standardError = stderr
+        process.standardInput = FileHandle.nullDevice
+        let timeout = Task {
+            try await Task.sleep(for: Self.readTimeout)
+            Self.stop(process)
+        }
+        defer { timeout.cancel() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                do {
+                    try process.run()
+                } catch {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                DispatchQueue.global().async {
+                    // Read stderr alongside stdout so neither pipe can fill and stall the process.
+                    nonisolated(unsafe) var errorData = Data()
+                    let readingErrors = DispatchGroup()
+                    DispatchQueue.global().async(group: readingErrors) {
+                        errorData = stderr.fileHandleForReading.readDataToEndOfFile()
+                    }
+                    let data = stdout.fileHandleForReading.readDataToEndOfFile()
+                    readingErrors.wait()
+                    process.waitUntilExit()
+                    if process.terminationStatus == 0 {
+                        continuation.resume(returning: data)
+                    } else {
+                        let message = String(decoding: errorData, as: UTF8.self)
+                        Self.log.error("browser read failed: \(message, privacy: .public)")
+                        continuation.resume(throwing: ScriptFailed(message: message))
+                    }
+                }
+            }
+        } onCancel: {
+            Self.stop(process)
+        }
+    }
+
+    /// Kills `process` if it's running: `terminate()` raises on one that hasn't launched. Cancelled just
+    /// before launch, a read runs on until `readTimeout` stops it.
+    private static func stop(_ process: Process) {
+        if process.isRunning { process.terminate() }
     }
 
     private func run(_ source: String) async throws -> NSAppleEventDescriptor {

@@ -6,7 +6,7 @@ import Foundation
 public final class BrowsersPlugin: Plugin {
     public let id = "browsers"
     public let displayName = "Browsers"
-    public let description = "Jump to open Safari tabs. Safari can't say which windows are private, so their tabs show too"
+    public let description = "Jump to open Safari and Chrome tabs. Chrome's incognito tabs never show; Safari can't say which windows are private, so their tabs show too"
     public let answersAtRoot = true
 
     static let goToBrowserTab = Action(id: "go-to-browser-tab", label: "Go to Browser Tab")

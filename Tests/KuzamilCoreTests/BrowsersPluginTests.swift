@@ -35,9 +35,8 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
 
     /// Reads take `delay` to answer, like a slow browser; of `browser` only, if given.
     func answerReads(after delay: Duration, of browser: Browser? = nil) {
-        lock.withLock {
-            for each in browser.map({ [$0] }) ?? Browser.supported { readDelays[each.bundleID] = delay }
-        }
+        let slowed = if let browser { [browser] } else { Browser.supported }
+        lock.withLock { for slow in slowed { readDelays[slow.bundleID] = delay } }
     }
 
     /// Focusing fails, as when Safari refuses or doesn't answer.
@@ -107,7 +106,7 @@ struct BrowsersPluginTests {
         #expect(tab.action(for: nil)?.label == "Go to Browser Tab")
     }
 
-    @Test func eachOpenChromeTabIsABrowserTabSubtitledByChromeWithChromesIcon() async throws {
+    @Test func eachOpenChromeTabIsABrowserTabSubtitledByChromeAndItsURLWithChromesIcon() async throws {
         let plugin = BrowsersPlugin(adapter: FakeBrowserAdapter(safari: [], chrome: [browserWindow("1", [Self.issues])]))
 
         let tab = try #require(await rootResults(plugin).first)
@@ -236,7 +235,7 @@ struct BrowsersPluginTests {
         #expect(ContinuousClock.now - started < .seconds(1))
     }
 
-    @Test @MainActor func aSlowBrowsersTabsStreamInAfterTheOthers() async throws {
+    @Test @MainActor func aSlowBrowsersBrowserTabsStreamInAfterTheOthers() async throws {
         let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])], chrome: [browserWindow("1", [Self.docs])])
         adapter.answerReads(after: .milliseconds(300), of: .safari)
         let launcher = Launcher(registry: PluginRegistry([BrowsersPlugin(adapter: adapter, readTimeout: .seconds(2))]))

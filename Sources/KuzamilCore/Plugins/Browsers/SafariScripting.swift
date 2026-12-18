@@ -1,23 +1,21 @@
 import Foundation
 
-/// The AppleScript the Safari adapter sends, and how it reads Safari's answer. The adapter only runs
-/// the scripts.
+/// The scripts the Safari adapter runs, and how it reads Safari's answer. The adapter only runs the
+/// scripts.
 public enum SafariScripting {
-    /// Per window, frontmost first: its id, its current tab's number, and every tab's name and URL.
-    /// Windows without tabs (such as Settings) fail the `try` and are skipped. Read with `windows(from:)`.
+    /// JavaScript for Automation, run in its own `osascript` process, that prints Safari's windows as
+    /// JSON (see `ReadWindowsAnswer`). Windows without tabs (such as Settings) throw and are skipped.
+    /// Read with `windows(from:)`.
     public static func readWindows(_ browser: Browser) -> String {
         """
-        tell application id \(quoted(browser.bundleID))
-            with timeout of 2 seconds
-                set out to {}
-                repeat with w in windows
-                    try
-                        set end of out to {id of w, index of current tab of w, name of every tab of w, URL of every tab of w}
-                    end try
-                end repeat
-                return out
-            end timeout
-        end tell
+        const app = Application(\(AppleScriptValues.javaScriptQuoted(browser.bundleID)));
+        JSON.stringify(app.windows().flatMap(w => {
+            try {
+                return [{id: String(w.id()), current: w.currentTab.index(), titles: w.tabs.name(), urls: w.tabs.url()}];
+            } catch (e) {
+                return [];
+            }
+        }));
         """
     }
 
@@ -28,9 +26,9 @@ public enum SafariScripting {
         guard let windowID = Int(tab.windowID) else { return nil }
         let number = tab.tabIndex + 1 // AppleScript counts from 1
         return """
-        tell application id \(quoted(browser.bundleID))
+        tell application id \(AppleScriptValues.quoted(browser.bundleID))
             with timeout of 2 seconds
-                set page to \(quoted(tab.pageURL))
+                set page to \(AppleScriptValues.quoted(tab.pageURL))
                 set anchored to page & "#"
                 set target to missing value
                 try
@@ -62,25 +60,9 @@ public enum SafariScripting {
     }
 
     /// Safari's answer to `readWindows`. Safari's scripting can't tell a private window apart, so none is
-    /// marked private. A blank tab's missing title and URL read as empty.
-    public static func windows(from answer: NSAppleEventDescriptor) -> [BrowserWindow] {
-        items(of: answer).compactMap { window in
-            let fields = items(of: window)
-            guard fields.count == 4 else { return nil }
-            let names = items(of: fields[2]).map(text)
-            let urls = items(of: fields[3]).map(text)
-            return BrowserWindow(
-                id: String(fields[0].int32Value),
-                isPrivate: false,
-                tabs: zip(names, urls).map { BrowserWindow.Tab(title: $0, url: $1) },
-                currentTab: Int(fields[1].int32Value) - 1
-            )
-        }
+    /// marked private. A blank tab's missing title and URL read as empty. Throws if the answer isn't the
+    /// script's.
+    public static func windows(from answer: Data) throws -> [BrowserWindow] {
+        try ReadWindowsAnswer.decode(answer).map { $0.window(isPrivate: false) }
     }
-
-    /// `text` as an AppleScript string literal.
-    public static func quoted(_ text: String) -> String { AppleScriptValues.quoted(text) }
-
-    private static func text(_ descriptor: NSAppleEventDescriptor) -> String { AppleScriptValues.text(descriptor) }
-    private static func items(of list: NSAppleEventDescriptor) -> [NSAppleEventDescriptor] { AppleScriptValues.items(of: list) }
 }

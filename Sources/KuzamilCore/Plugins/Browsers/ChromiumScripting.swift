@@ -1,24 +1,21 @@
 import Foundation
 
-/// The AppleScript the adapter sends a Chromium browser (Google Chrome, and forks scripted the same
-/// way), and how it reads the answer. The adapter only runs the scripts.
+/// The scripts the adapter runs for a Chromium browser (Google Chrome, and forks scripted the same way),
+/// and how it reads the answer. The adapter only runs the scripts.
 public enum ChromiumScripting {
-    /// Per window, frontmost first: its id, its mode ("normal" or "incognito"), its active tab's number,
-    /// and every tab's title and URL. Windows without tabs fail the `try` and are skipped. Read with
+    /// JavaScript for Automation, run in its own `osascript` process, that prints the browser's windows
+    /// as JSON (see `ReadWindowsAnswer`). Windows without tabs throw and are skipped. Read with
     /// `windows(from:)`.
     public static func readWindows(_ browser: Browser) -> String {
         """
-        tell application id \(quoted(browser.bundleID))
-            with timeout of 2 seconds
-                set out to {}
-                repeat with w in windows
-                    try
-                        set end of out to {id of w, mode of w, active tab index of w, title of every tab of w, URL of every tab of w}
-                    end try
-                end repeat
-                return out
-            end timeout
-        end tell
+        const app = Application(\(AppleScriptValues.javaScriptQuoted(browser.bundleID)));
+        JSON.stringify(app.windows().flatMap(w => {
+            try {
+                return [{id: String(w.id()), mode: w.mode(), current: w.activeTabIndex(), titles: w.tabs.title(), urls: w.tabs.url()}];
+            } catch (e) {
+                return [];
+            }
+        }));
         """
     }
 
@@ -28,14 +25,14 @@ public enum ChromiumScripting {
     public static func focus(_ tab: BrowserTabAddress, in browser: Browser) -> String {
         let number = tab.tabIndex + 1 // AppleScript counts from 1
         return """
-        tell application id \(quoted(browser.bundleID))
+        tell application id \(AppleScriptValues.quoted(browser.bundleID))
             with timeout of 2 seconds
-                set page to \(quoted(tab.pageURL))
+                set page to \(AppleScriptValues.quoted(tab.pageURL))
                 set anchored to page & "#"
                 set w to missing value
                 set target to 0
                 repeat with candidate in windows
-                    if (id of candidate as text) is \(quoted(tab.windowID)) then set w to contents of candidate
+                    if (id of candidate as text) is \(AppleScriptValues.quoted(tab.windowID)) then set w to contents of candidate
                 end repeat
                 try
                     set u to URL of tab \(number) of w
@@ -71,21 +68,14 @@ public enum ChromiumScripting {
     }
 
     /// The browser's answer to `readWindows`. Any window not in "normal" mode (incognito, or a mode it
-    /// couldn't report) is marked private, so an incognito tab never slips through.
-    public static func windows(from answer: NSAppleEventDescriptor) -> [BrowserWindow] {
-        AppleScriptValues.items(of: answer).compactMap { window in
-            let fields = AppleScriptValues.items(of: window)
-            guard fields.count == 5 else { return nil }
-            let titles = AppleScriptValues.items(of: fields[3]).map(AppleScriptValues.text)
-            let urls = AppleScriptValues.items(of: fields[4]).map(AppleScriptValues.text)
-            return BrowserWindow(
-                id: AppleScriptValues.text(fields[0]),
-                isPrivate: AppleScriptValues.text(fields[1]) != "normal",
-                tabs: zip(titles, urls).map { BrowserWindow.Tab(title: $0, url: $1) },
-                currentTab: Int(fields[2].int32Value) - 1
-            )
+    /// couldn't report) is marked private, so an incognito tab never slips through. A New Tab page reads as a
+    /// blank tab, on no page. Throws if the answer isn't the script's.
+    public static func windows(from answer: Data) throws -> [BrowserWindow] {
+        try ReadWindowsAnswer.decode(answer).map { window in
+            window.window(isPrivate: window.mode != "normal") { newTabURLs.contains($0) ? "" : $0 }
         }
     }
 
-    private static func quoted(_ text: String) -> String { AppleScriptValues.quoted(text) }
+    /// The URLs a Chromium browser reports for a tab on no page.
+    private static let newTabURLs: Set<String> = ["chrome://newtab/", "chrome://new-tab-page/"]
 }

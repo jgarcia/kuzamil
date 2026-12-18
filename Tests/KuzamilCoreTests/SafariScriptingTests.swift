@@ -3,24 +3,13 @@ import KuzamilCore
 import Testing
 
 struct SafariScriptingTests {
-    func list(_ items: [NSAppleEventDescriptor]) -> NSAppleEventDescriptor {
-        let list = NSAppleEventDescriptor.list()
-        for (index, item) in items.enumerated() { list.insert(item, at: index + 1) }
-        return list
-    }
+    @Test func theReadScriptsAnswerBecomesSafarisWindowsFrontmostFirstWithTheCurrentTabCountedFromZero() throws {
+        let answer = """
+        [{"id":"2317","current":2,"titles":["Issues","Docs"],"urls":["https://a.com/","https://b.com/"]},
+         {"id":"15935","current":1,"titles":["Google"],"urls":["https://google.com/"]}]
+        """
 
-    func text(_ value: String) -> NSAppleEventDescriptor { NSAppleEventDescriptor(string: value) }
-    func number(_ value: Int32) -> NSAppleEventDescriptor { NSAppleEventDescriptor(int32: value) }
-    /// AppleScript's `missing value`, as Safari answers for a blank tab's URL.
-    let missingValue = NSAppleEventDescriptor(typeCode: 0x6D73_6E67) // 'msng'
-
-    @Test func theReadScriptsAnswerBecomesSafarisWindowsFrontmostFirstWithTheCurrentTabCountedFromZero() {
-        let answer = list([
-            list([number(2317), number(2), list([text("Issues"), text("Docs")]), list([text("https://a.com/"), text("https://b.com/")])]),
-            list([number(15935), number(1), list([text("Google")]), list([text("https://google.com/")])]),
-        ])
-
-        let windows = SafariScripting.windows(from: answer)
+        let windows = try SafariScripting.windows(from: Data(answer.utf8))
 
         #expect(windows == [
             BrowserWindow(id: "2317", isPrivate: false, tabs: [
@@ -30,13 +19,17 @@ struct SafariScriptingTests {
         ])
     }
 
-    @Test func aBlankTabsMissingTitleAndURLAreReadAsEmpty() {
-        let answer = list([list([number(1), number(1), list([missingValue]), list([missingValue])])])
+    @Test func aBlankTabsMissingTitleAndURLAreReadAsEmpty() throws {
+        let answer = #"[{"id":"1","current":1,"titles":[null],"urls":[null]}]"#
 
-        #expect(SafariScripting.windows(from: answer).first?.tabs == [BrowserWindow.Tab(title: "", url: "")])
+        #expect(try SafariScripting.windows(from: Data(answer.utf8)).first?.tabs == [BrowserWindow.Tab(title: "", url: "")])
+    }
+
+    @Test func anAnswerThatIsntTheReadScriptsCantBeRead() {
+        #expect(throws: (any Error).self) { try SafariScripting.windows(from: Data("execution error: Not authorized".utf8)) }
     }
 
     @Test func aURLIsQuotedSoItCantBreakOutOfTheScriptsString() {
-        #expect(SafariScripting.quoted(#"https://a.com/?q="x"\y"#) == #""https://a.com/?q=\"x\"\\y""#)
+        #expect(AppleScriptValues.quoted(#"https://a.com/?q="x"\y"#) == #""https://a.com/?q=\"x\"\\y""#)
     }
 }

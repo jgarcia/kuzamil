@@ -3,24 +3,17 @@ import KuzamilCore
 import Testing
 
 struct ChromiumScriptingTests {
-    func list(_ items: [NSAppleEventDescriptor]) -> NSAppleEventDescriptor {
-        let list = NSAppleEventDescriptor.list()
-        for (index, item) in items.enumerated() { list.insert(item, at: index + 1) }
-        return list
+    func windows(_ answer: String) throws -> [BrowserWindow] {
+        try ChromiumScripting.windows(from: Data(answer.utf8))
     }
 
-    func text(_ value: String) -> NSAppleEventDescriptor { NSAppleEventDescriptor(string: value) }
-    func number(_ value: Int32) -> NSAppleEventDescriptor { NSAppleEventDescriptor(int32: value) }
+    @Test func theReadScriptsAnswerBecomesChromesWindowsFrontmostFirstWithTheActiveTabCountedFromZero() throws {
+        let answer = """
+        [{"id":"1052","mode":"normal","current":2,"titles":["Issues","Docs"],"urls":["https://a.com/","https://b.com/"]},
+         {"id":"1077","mode":"normal","current":1,"titles":["Google"],"urls":["https://google.com/"]}]
+        """
 
-    @Test func theReadScriptsAnswerBecomesChromesWindowsFrontmostFirstWithTheActiveTabCountedFromZero() {
-        let answer = list([
-            list([text("1052"), text("normal"), number(2), list([text("Issues"), text("Docs")]), list([text("https://a.com/"), text("https://b.com/")])]),
-            list([number(1077), text("normal"), number(1), list([text("Google")]), list([text("https://google.com/")])]),
-        ])
-
-        let windows = ChromiumScripting.windows(from: answer)
-
-        #expect(windows == [
+        #expect(try windows(answer) == [
             BrowserWindow(id: "1052", isPrivate: false, tabs: [
                 BrowserWindow.Tab(title: "Issues", url: "https://a.com/"), BrowserWindow.Tab(title: "Docs", url: "https://b.com/"),
             ], currentTab: 1),
@@ -28,16 +21,22 @@ struct ChromiumScriptingTests {
         ])
     }
 
-    @Test func anIncognitoWindowIsReadAsPrivate() {
-        let answer = list([list([text("9"), text("incognito"), number(1), list([text("Secret")]), list([text("https://s.com/")])])])
+    @Test func anIncognitoWindowIsReadAsPrivate() throws {
+        let answer = #"[{"id":"9","mode":"incognito","current":1,"titles":["Secret"],"urls":["https://s.com/"]}]"#
 
-        #expect(ChromiumScripting.windows(from: answer).map(\.isPrivate) == [true])
+        #expect(try windows(answer).map(\.isPrivate) == [true])
     }
 
-    @Test func aWindowWhoseModeIsntNormalIsReadAsPrivateSoAnUnknownModeNeverLeaksIncognitoTabs() {
-        let missingValue = NSAppleEventDescriptor(typeCode: 0x6D73_6E67) // 'msng'
-        let answer = list([list([text("9"), missingValue, number(1), list([text("Secret")]), list([text("https://s.com/")])])])
+    @Test(arguments: [#""mode":null,"#, ""])
+    func aWindowWhoseModeIsntNormalIsReadAsPrivateSoAnUnknownModeNeverLeaksIncognitoTabs(mode: String) throws {
+        let answer = #"[{"id":"9",\#(mode)"current":1,"titles":["Secret"],"urls":["https://s.com/"]}]"#
 
-        #expect(ChromiumScripting.windows(from: answer).map(\.isPrivate) == [true])
+        #expect(try windows(answer).map(\.isPrivate) == [true])
+    }
+
+    @Test func aNewTabPageIsReadAsABlankTabSoItIsNoBrowserTab() throws {
+        let answer = #"[{"id":"9","mode":"normal","current":1,"titles":["New Tab"],"urls":["chrome://newtab/"]}]"#
+
+        #expect(try windows(answer).first?.tabs == [BrowserWindow.Tab(title: "New Tab", url: "")])
     }
 }

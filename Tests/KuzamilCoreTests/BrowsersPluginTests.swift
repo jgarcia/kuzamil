@@ -11,7 +11,8 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
     private var running: [RunningBrowser]
     private var windows: [String: [BrowserWindow]]
     private var hanging: Set<String> = []
-    private var readDelays: [String: Duration] = [:]
+    private var readDelay: Duration = .zero
+    private var held: Set<String> = []
     private var gone: Set<BrowserTabAddress> = []
     private var focusFails = false
     private var _calls: [String] = []
@@ -33,11 +34,12 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
     /// Reads of `browser` don't answer until cancelled, like a hung browser.
     func hang(_ browser: Browser) { lock.withLock { _ = hanging.insert(browser.bundleID) } }
 
-    /// Reads take `delay` to answer, like a slow browser; of `browser` only, if given.
-    func answerReads(after delay: Duration, of browser: Browser? = nil) {
-        let slowed = if let browser { [browser] } else { Browser.supported }
-        lock.withLock { for slow in slowed { readDelays[slow.bundleID] = delay } }
-    }
+    /// Reads take `delay` to answer, like a slow browser.
+    func answerReads(after delay: Duration) { lock.withLock { readDelay = delay } }
+
+    /// Reads of `browser` don't answer until `release(_:)`, like a slow browser, but with no race against a clock.
+    func hold(_ browser: Browser) { lock.withLock { _ = held.insert(browser.bundleID) } }
+    func release(_ browser: Browser) { lock.withLock { _ = held.remove(browser.bundleID) } }
 
     /// Focusing fails, as when Safari refuses or doesn't answer.
     func failFocus() { lock.withLock { focusFails = true } }
@@ -57,7 +59,10 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         if lock.withLock({ hanging.contains(browser.bundleID) }) {
             try? await Task.sleep(for: .seconds(60))
         }
-        try? await Task.sleep(for: lock.withLock { readDelays[browser.bundleID] ?? .zero })
+        try? await Task.sleep(for: lock.withLock { readDelay })
+        while lock.withLock({ held.contains(browser.bundleID) }), !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
         return lock.withLock { windows[browser.bundleID] ?? [] }
     }
 
@@ -237,12 +242,13 @@ struct BrowsersPluginTests {
 
     @Test @MainActor func aSlowBrowsersBrowserTabsStreamInAfterTheOthers() async throws {
         let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])], chrome: [browserWindow("1", [Self.docs])])
-        adapter.answerReads(after: .milliseconds(300), of: .safari)
-        let launcher = Launcher(registry: PluginRegistry([BrowsersPlugin(adapter: adapter, readTimeout: .seconds(2))]))
+        adapter.hold(.safari)
+        let launcher = Launcher(registry: PluginRegistry([BrowsersPlugin(adapter: adapter, readTimeout: .seconds(10))]))
 
         launcher.summon()
         launcher.setQuery("o")
-        try await eventually(timeout: 0.2) { launcher.results.map(\.result.title) == [Self.docs.title] }
+        try await eventually { launcher.results.map(\.result.title) == [Self.docs.title] }
+        adapter.release(.safari)
         try await eventually { launcher.results.count == 2 }
     }
 

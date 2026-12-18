@@ -49,3 +49,7 @@ _Avoid_: Item, row, hit
 **Action**:
 What picking a **Result** does: one primary Action, plus secondary Actions reached with modifier keys.
 _Avoid_: Command
+
+**Browser Tab**:
+A tab open in a web browser the user is running, shown as a **Result**. Distinct from a Rex tab, which belongs to a Rex session.
+_Avoid_: Page, window, site

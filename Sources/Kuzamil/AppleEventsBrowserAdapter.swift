@@ -59,6 +59,13 @@ final class AppleEventsBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         _ = try? await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: configuration)
     }
 
+    func copyToClipboard(_ text: String) async {
+        await MainActor.run {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
+    }
+
     /// Runs a JavaScript for Automation `source` in its own `osascript` process and answers what it
     /// printed. Throws if it fails; kills it if the caller is cancelled or it outlasts `readTimeout`.
     private func read(_ source: String) async throws -> Data {

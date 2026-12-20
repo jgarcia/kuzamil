@@ -97,4 +97,6 @@ public protocol BrowserAdapter: Sendable {
     func focus(_ tab: BrowserTabAddress, in browser: Browser) async throws -> Bool
     /// Opens `url` in a new tab of the browser, and activates it.
     func open(_ url: String, in browser: Browser) async
+    /// Puts `text` on the clipboard.
+    func copyToClipboard(_ text: String) async
 }

@@ -1,6 +1,7 @@
 import Foundation
 
-/// The Plugin that lists the Browser Tabs open in running browsers at the Root and brings one to the front.
+/// The Plugin that lists the Browser Tabs open in running browsers, at the Root and in its Browser Tabs
+/// Scope, and brings one to the front or copies its URL.
 /// Browsers are read once per summon, each in parallel and under a deadline, so a slow one never holds
 /// up the Launcher or the other browsers.
 public final class BrowsersPlugin: Plugin {
@@ -10,7 +11,10 @@ public final class BrowsersPlugin: Plugin {
     public let answersAtRoot = true
 
     static let goToBrowserTab = Action(id: "go-to-browser-tab", label: "Go to Browser Tab")
+    /// ⌘↩ on a Browser Tab. There is deliberately no Action that closes a tab.
+    static let copyURL = Action(id: "copy-url", label: "Copy URL")
 
+    public let commands = [browserTabs]
     let adapter: any BrowserAdapter
     let state: State
 
@@ -28,9 +32,10 @@ public final class BrowsersPlugin: Plugin {
         await state.markStale()
     }
 
-    /// At the Root, each browser's Browser Tabs join the batch as that browser answers.
+    /// At the Root and in the Browser Tabs Scope, each browser's Browser Tabs join the batch as that
+    /// browser answers. The Launcher matches them against the query the same way in both.
     public func results(for query: Query) -> AsyncStream<ResultBatch> {
-        guard query.scope == nil else { return AsyncStream { $0.finish() } }
+        guard query.scope == nil || query.scope?.commandID == Self.browserTabs.id else { return AsyncStream { $0.finish() } }
         return AsyncStream { continuation in
             let task = Task { [state] in
                 for await reads in await state.reads() {
@@ -44,8 +49,21 @@ public final class BrowsersPlugin: Plugin {
 
     /// ↩ on a Browser Tab: brings the tab to the front, or opens its URL in a new tab if it has closed
     /// since the summon's read, and dismisses. Fails if the browser couldn't be asked.
+    /// ⌘↩: copies the tab's full URL (fragment included) and dismisses.
     public func perform(_ result: Result, action: Action) async -> Outcome {
-        guard action.id == Self.goToBrowserTab.id, let (browser, tab) = await state.tab(result.id) else { return .stayOpen }
+        guard let (browser, tab) = await state.tab(result.id) else { return .stayOpen }
+        switch action.id {
+        case Self.copyURL.id:
+            await adapter.copyToClipboard(tab.url)
+            return .dismiss
+        case Self.goToBrowserTab.id:
+            return await goTo(tab, in: browser)
+        default:
+            return .stayOpen
+        }
+    }
+
+    private func goTo(_ tab: OpenBrowserTab, in browser: Browser) async -> Outcome {
         do {
             if try await !adapter.focus(tab.address, in: browser) {
                 await adapter.open(tab.url, in: browser)
@@ -64,7 +82,7 @@ public final class BrowsersPlugin: Plugin {
                 subtitle: "\(read.running.browser.displayName) · \(withoutScheme(tab.url))",
                 icon: .fileIcon(path: read.running.appPath),
                 extraMatchFields: [tab.url, read.running.browser.displayName],
-                actions: .available(primary: goToBrowserTab)
+                actions: .available(primary: goToBrowserTab, secondary: [.command: copyURL])
             )
         }
     }

@@ -270,4 +270,39 @@ struct ScopeTests {
 
         #expect(launcher.results.map(\.result.id) == ["fil"])
     }
+
+    // MARK: Leading Results
+
+    @Test func aLeadingResultShowsFirstInsideAScopeWhateverTheQueryAndIsSelected() async throws {
+        let (launcher, scoped, _) = launcher()
+        scoped.respond { _, c in
+            c.yield(ResultBatch([result("report", "q3-report.pdf"), result("rep", "rep")], leading: [result("allow", "Allow access")]))
+            c.finish()
+        }
+        try await enterFiles(launcher)
+
+        launcher.setQuery("rep")
+        try await eventually { launcher.results.count == 3 }
+
+        #expect(launcher.results.map(\.result.id) == ["allow", "rep", "report"])
+        #expect(launcher.selectedResult?.result.id == "allow")
+    }
+
+    @Test func atTheRootALeadingResultIsRankedWithTheRestAndShowsOnlyWhenTheQueryMatchesIt() async throws {
+        let root = FakePlugin(id: "root")
+        root.respond { _, c in
+            c.yield(ResultBatch([result("fig", "Figma")], leading: [result("allow", "Allow access")]))
+            c.finish()
+        }
+        let launcher = Launcher(registry: PluginRegistry([root]))
+        launcher.summon()
+
+        launcher.setQuery("fig")
+        try await eventually { !launcher.results.isEmpty }
+        try await settle()
+        #expect(launcher.results.map(\.result.id) == ["fig"])
+
+        launcher.setQuery("allow")
+        try await eventually { launcher.results.map(\.result.id) == ["allow"] }
+    }
 }

@@ -39,7 +39,7 @@ public final class BrowsersPlugin: Plugin {
         return AsyncStream { continuation in
             let task = Task { [state] in
                 for await reads in await state.reads() {
-                    continuation.yield(ResultBatch(reads.flatMap(Self.results)))
+                    continuation.yield(ResultBatch(reads.flatMap(Self.results), leading: reads.compactMap(Self.allowResult)))
                 }
                 continuation.finish()
             }
@@ -50,7 +50,9 @@ public final class BrowsersPlugin: Plugin {
     /// ↩ on a Browser Tab: brings the tab to the front, or opens its URL in a new tab if it has closed
     /// since the summon's read, and dismisses. Fails if the browser couldn't be asked.
     /// ⌘↩: copies the tab's full URL (fragment included) and dismisses.
+    /// ↩ on an Allow Result: see `performAllowing`.
     public func perform(_ result: Result, action: Action) async -> Outcome {
+        if let outcome = await performAllowing(result, action: action) { return outcome }
         guard let (browser, tab) = await state.tab(result.id) else { return .stayOpen }
         switch action.id {
         case Self.copyURL.id:
@@ -91,9 +93,11 @@ public final class BrowsersPlugin: Plugin {
         url.range(of: "://").map { String(url[$0.upperBound...]) } ?? url
     }
 
-    /// One browser's Browser Tabs, as read this summon.
+    /// One browser's Browser Tabs, as read this summon. A browser Kuzamil isn't allowed to control isn't
+    /// read, so has none.
     struct BrowserRead: Sendable {
         var running: RunningBrowser
+        var permission: BrowserPermission
         var tabs: [OpenBrowserTab]
     }
 
@@ -120,8 +124,11 @@ public final class BrowsersPlugin: Plugin {
                 await adapter.runningBrowsers(among: Browser.supported).map { running in
                     Task {
                         await withDeadline(readTimeout) {
+                            guard let permission = await adapter.permission(for: running.browser) else { return nil }
+                            guard permission == .allowed else { return BrowserRead(running: running, permission: permission, tabs: []) }
                             guard let windows = try? await adapter.windows(of: running.browser) else { return nil }
-                            return BrowserRead(running: running, tabs: OpenBrowserTab.list(in: windows, of: running.browser))
+                            let tabs = OpenBrowserTab.list(in: windows, of: running.browser)
+                            return BrowserRead(running: running, permission: .allowed, tabs: tabs)
                         }
                     }
                 }

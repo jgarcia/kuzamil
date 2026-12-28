@@ -559,4 +559,10 @@ struct BrowsersPluginTests {
         #expect(batch.results.map(\.title) == [Self.docs.title])
         #expect(!adapter.calls.contains("read com.apple.Safari"))
     }
+
+    @Test func theBrowsersPluginsDescriptionSaysOnlyEachSafariWindowsShownTabGroupIsVisible() {
+        let plugin = BrowsersPlugin(adapter: FakeBrowserAdapter())
+
+        #expect(plugin.description.contains("only the Tab Group each Safari window shows"))
+    }
 }

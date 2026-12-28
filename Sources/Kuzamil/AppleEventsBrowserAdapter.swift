@@ -34,13 +34,13 @@ final class AppleEventsBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         }
     }
 
-    /// Never prompts. Anything but an answer of allowed or denied (such as the browser having just quit)
-    /// counts as not yet asked, so the user can still ask.
-    func permission(for browser: Browser) async -> BrowserPermission {
+    /// Never prompts.
+    func permission(for browser: Browser) async -> BrowserPermission? {
         switch await Self.determinePermission(for: browser, askingIfNeeded: false) {
         case noErr: return .allowed
         case OSStatus(errAEEventNotPermitted): return .denied
-        default: return .notYetAsked
+        case OSStatus(errAEEventWouldRequireUserConsent): return .notYetAsked
+        default: return nil // such as procNotFound: the browser quit since it was found running
         }
     }
 

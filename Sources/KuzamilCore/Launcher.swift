@@ -392,9 +392,11 @@ public final class Launcher {
             // Only the Scope's Plugin answers. Its informational Results always show, first, then its leading
             // ones. A pre-ordered batch, or any batch for an empty query, keeps the Plugin's own order.
             let batch = batches[scope.target.pluginID]
-            let answered = (batch?.results ?? []).map { LauncherResult(pluginID: scope.target.pluginID, result: $0) }
-            let leading = (batch?.leading ?? []).map { LauncherResult(pluginID: scope.target.pluginID, result: $0) }
-            let informational = (answered + leading).filter(\.result.isInformational)
+            func shown(_ results: [Result]?) -> [LauncherResult] {
+                (results ?? []).map { LauncherResult(pluginID: scope.target.pluginID, result: $0) }
+            }
+            let (leading, answered) = (shown(batch?.leading), shown(batch?.results))
+            let informational = (leading + answered).filter(\.result.isInformational)
             let selectable = answered.filter { !$0.result.isInformational }
             let keepsOrder = query.isEmpty || batch?.isPreOrdered == true
             let ordered = keepsOrder ? selectable : KuzamilCore.rank(selectable, for: query, history: history)
@@ -404,8 +406,7 @@ public final class Launcher {
             // Commands that matches, and don't show if none does.
             var informational: [String: [LauncherResult]] = [:]
             let candidates = plugins.flatMap { plugin in
-                let batch = batches[plugin.id]
-                let answered = ((batch?.results ?? []) + (batch?.leading ?? [])).map { LauncherResult(pluginID: plugin.id, result: $0) }
+                let answered = (batches[plugin.id].map { $0.leading + $0.results } ?? []).map { LauncherResult(pluginID: plugin.id, result: $0) }
                 informational[plugin.id] = answered.filter(\.result.isInformational)
                 return plugin.commands.filter(\.appearsAtRoot).map { LauncherResult(pluginID: plugin.id, command: $0) }
                     + answered.filter { !$0.result.isInformational }

@@ -76,7 +76,7 @@ public final class BrowsersPlugin: Plugin {
         }
     }
 
-    static func results(of read: BrowserRead) -> [Result] {
+    private static func results(of read: BrowserRead) -> [Result] {
         read.tabs.map { tab in
             Result(
                 id: tab.id,
@@ -124,7 +124,7 @@ public final class BrowsersPlugin: Plugin {
                 await adapter.runningBrowsers(among: Browser.supported).map { running in
                     Task {
                         await withDeadline(readTimeout) {
-                            let permission = await adapter.permission(for: running.browser)
+                            guard let permission = await adapter.permission(for: running.browser) else { return nil }
                             guard permission == .allowed else { return BrowserRead(running: running, permission: permission, tabs: []) }
                             guard let windows = try? await adapter.windows(of: running.browser) else { return nil }
                             let tabs = OpenBrowserTab.list(in: windows, of: running.browser)

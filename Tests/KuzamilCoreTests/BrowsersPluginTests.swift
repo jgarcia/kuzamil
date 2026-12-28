@@ -16,6 +16,7 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
     private var gone: Set<BrowserTabAddress> = []
     private var focusFails = false
     private var permissions: [String: BrowserPermission] = [:]
+    private var unknownPermission: Set<String> = []
     private var _calls: [String] = []
 
     init(running: [RunningBrowser] = [RunningBrowser(browser: .safari, appPath: safariApp)], safari: [BrowserWindow] = []) {
@@ -44,7 +45,10 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
     func release(_ browser: Browser) { lock.withLock { _ = held.remove(browser.bundleID) } }
 
     /// Whether Kuzamil may control `browser` (allowed unless set).
-    func permit(_ browser: Browser, _ permission: BrowserPermission) { lock.withLock { permissions[browser.bundleID] = permission } }
+    func setPermission(_ browser: Browser, _ permission: BrowserPermission) { lock.withLock { permissions[browser.bundleID] = permission } }
+
+    /// macOS can't say whether Kuzamil may control `browser`, as when it quits during the check.
+    func quitDuringPermissionCheck(_ browser: Browser) { lock.withLock { _ = unknownPermission.insert(browser.bundleID) } }
 
     /// Focusing fails, as when Safari refuses or doesn't answer.
     func failFocus() { lock.withLock { focusFails = true } }
@@ -59,9 +63,9 @@ final class FakeBrowserAdapter: BrowserAdapter, @unchecked Sendable {
         return lock.withLock { running.filter { browsers.contains($0.browser) } }
     }
 
-    func permission(for browser: Browser) async -> BrowserPermission {
+    func permission(for browser: Browser) async -> BrowserPermission? {
         record("permission \(browser.bundleID)")
-        return lock.withLock { permissions[browser.bundleID] ?? .allowed }
+        return lock.withLock { unknownPermission.contains(browser.bundleID) ? nil : permissions[browser.bundleID] ?? .allowed }
     }
 
     func requestPermission(for browser: Browser) async {
@@ -450,7 +454,7 @@ struct BrowsersPluginTests {
     @Test(arguments: [BrowserPermission.notYetAsked, .denied])
     func aRunningBrowserKuzamilIsNotAllowedToControlIsNeverReadAndOffersAnAllowResult(permission: BrowserPermission) async throws {
         let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])], chrome: [browserWindow("1", [Self.docs])])
-        adapter.permit(.safari, permission)
+        adapter.setPermission(.safari, permission)
         let plugin = BrowsersPlugin(adapter: adapter)
 
         let batch = await lastBatch(plugin, Query(text: "a"))
@@ -469,7 +473,7 @@ struct BrowsersPluginTests {
     @Test(arguments: [("safari", true), ("tabs", true), ("allow", true), ("issues", false)])
     @MainActor func atTheRootTheAllowResultShowsOnlyWhenTheQueryMatchesIt(text: String, shows: Bool) async throws {
         let adapter = FakeBrowserAdapter(safari: [], chrome: [browserWindow("1", [Self.issues])])
-        adapter.permit(.safari, .denied)
+        adapter.setPermission(.safari, .denied)
         let launcher = Launcher(registry: PluginRegistry([BrowsersPlugin(adapter: adapter)]))
 
         launcher.summon()
@@ -482,7 +486,7 @@ struct BrowsersPluginTests {
 
     @Test @MainActor func inTheBrowserTabsScopeTheAllowResultIsAlwaysFirst() async throws {
         let adapter = FakeBrowserAdapter(safari: [], chrome: [browserWindow("1", [Self.issues, Self.docs])])
-        adapter.permit(.safari, .notYetAsked)
+        adapter.setPermission(.safari, .notYetAsked)
         let launcher = Launcher(registry: PluginRegistry([BrowsersPlugin(adapter: adapter)]))
         launcher.summon()
         launcher.setQuery("tabs")
@@ -498,7 +502,7 @@ struct BrowsersPluginTests {
 
     @Test func aBrowserThatIsNotRunningOffersNoAllowResultAndIsNeverAskedAbout() async {
         let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])]) // Chrome isn't running
-        adapter.permit(.chrome, .denied)
+        adapter.setPermission(.chrome, .denied)
         let plugin = BrowsersPlugin(adapter: adapter)
 
         let batch = await lastBatch(plugin, Query(text: "a"))
@@ -515,7 +519,7 @@ struct BrowsersPluginTests {
         permission: BrowserPermission, label: String, call: String
     ) async throws {
         let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])])
-        adapter.permit(.safari, permission)
+        adapter.setPermission(.safari, permission)
         let plugin = BrowsersPlugin(adapter: adapter)
         let allow = try #require(await lastBatch(plugin, Query(text: "a")).leading.first)
         let action = try #require(allow.action(for: nil))
@@ -530,17 +534,29 @@ struct BrowsersPluginTests {
 
     @Test func onceAllowedTheNextSummonReadsTheBrowsersTabsInsteadOfOfferingTheAllowResult() async {
         let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])])
-        adapter.permit(.safari, .notYetAsked)
+        adapter.setPermission(.safari, .notYetAsked)
         let plugin = BrowsersPlugin(adapter: adapter)
         await plugin.summoned()
         #expect(await lastBatch(plugin, Query(text: "a")).leading.map(\.title) == [Self.allowSafari])
         await plugin.dismissed()
 
-        adapter.permit(.safari, .allowed)
+        adapter.setPermission(.safari, .allowed)
         await plugin.summoned()
         let batch = await lastBatch(plugin, Query(text: "a"))
 
         #expect(batch.leading.isEmpty)
         #expect(batch.results.map(\.title) == [Self.issues.title])
+    }
+
+    @Test func aBrowserWhosePermissionMacOSCantTellContributesNothingAndIsNeverRead() async {
+        let adapter = FakeBrowserAdapter(safari: [browserWindow("w1", [Self.issues])], chrome: [browserWindow("1", [Self.docs])])
+        adapter.quitDuringPermissionCheck(.safari)
+        let plugin = BrowsersPlugin(adapter: adapter)
+
+        let batch = await lastBatch(plugin, Query(text: "a"))
+
+        #expect(batch.leading.isEmpty)
+        #expect(batch.results.map(\.title) == [Self.docs.title])
+        #expect(!adapter.calls.contains("read com.apple.Safari"))
     }
 }

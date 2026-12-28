@@ -99,8 +99,9 @@ public enum BrowserPermission: Hashable, Sendable {
 public protocol BrowserAdapter: Sendable {
     /// Which of `browsers` are running. Never sends a browser an Apple Event, which would launch it.
     func runningBrowsers(among browsers: [Browser]) async -> [RunningBrowser]
-    /// Whether Kuzamil may control the running browser, found out without prompting the user.
-    func permission(for browser: Browser) async -> BrowserPermission
+    /// Whether Kuzamil may control the running browser, found out without prompting the user. Nil when
+    /// macOS can't say (such as when the browser has just quit).
+    func permission(for browser: Browser) async -> BrowserPermission?
     /// Asks macOS to ask the user to let Kuzamil control the browser (the Automation prompt).
     func requestPermission(for browser: Browser) async
     /// Opens System Settings → Privacy & Security → Automation.

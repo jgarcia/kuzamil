@@ -57,10 +57,14 @@ public struct ResultBatch: Hashable, Sendable {
     public var results: [Result]
     /// The Plugin has already ordered these, so the Launcher keeps that order. Only honoured inside a Scope.
     public var isPreOrdered: Bool
+    /// Results shown first inside a Scope, in this order and whatever the query (such as one that says
+    /// why the rest are missing and fixes it). At the Root they're ranked with `results`.
+    public var leading: [Result]
 
-    public init(_ results: [Result], isPreOrdered: Bool = false) {
+    public init(_ results: [Result], isPreOrdered: Bool = false, leading: [Result] = []) {
         self.results = results
         self.isPreOrdered = isPreOrdered
+        self.leading = leading
     }
 }
 

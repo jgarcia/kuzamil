@@ -86,10 +86,25 @@ public struct BrowserTabAddress: Hashable, Sendable {
     }
 }
 
+/// Whether macOS lets Kuzamil control a browser over Apple Events (System Settings → Privacy & Security →
+/// Automation).
+public enum BrowserPermission: Hashable, Sendable {
+    case allowed
+    /// macOS hasn't asked the user yet, and would on Kuzamil's first Apple Event to the browser.
+    case notYetAsked
+    case denied
+}
+
 /// The Browsers Plugin's outside dependency: running browsers, read and driven over Apple Events.
 public protocol BrowserAdapter: Sendable {
     /// Which of `browsers` are running. Never sends a browser an Apple Event, which would launch it.
     func runningBrowsers(among browsers: [Browser]) async -> [RunningBrowser]
+    /// Whether Kuzamil may control the running browser, found out without prompting the user.
+    func permission(for browser: Browser) async -> BrowserPermission
+    /// Asks macOS to ask the user to let Kuzamil control the browser (the Automation prompt).
+    func requestPermission(for browser: Browser) async
+    /// Opens System Settings → Privacy & Security → Automation.
+    func openAutomationSettings() async
     /// The browser's windows, frontmost first. Throws when the browser can't be read.
     func windows(of browser: Browser) async throws -> [BrowserWindow]
     /// Selects the tab, raises and un-minimizes its window, and activates the browser. False if the tab

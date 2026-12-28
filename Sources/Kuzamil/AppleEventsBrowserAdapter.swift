@@ -1,4 +1,5 @@
 import AppKit
+import CoreServices
 import KuzamilCore
 import os
 
@@ -29,6 +30,41 @@ final class AppleEventsBrowserAdapter: BrowserAdapter, @unchecked Sendable {
                       let path = app.bundleURL?.path
                 else { return nil }
                 return RunningBrowser(browser: browser, appPath: path)
+            }
+        }
+    }
+
+    /// Never prompts. Anything but an answer of allowed or denied (such as the browser having just quit)
+    /// counts as not yet asked, so the user can still ask.
+    func permission(for browser: Browser) async -> BrowserPermission {
+        switch await Self.determinePermission(for: browser, askingIfNeeded: false) {
+        case noErr: return .allowed
+        case OSStatus(errAEEventNotPermitted): return .denied
+        default: return .notYetAsked
+        }
+    }
+
+    /// Shows the Automation prompt if macOS hasn't asked yet, and waits for the user's answer.
+    func requestPermission(for browser: Browser) async {
+        _ = await Self.determinePermission(for: browser, askingIfNeeded: true)
+    }
+
+    func openAutomationSettings() async {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") else { return }
+        await MainActor.run { _ = NSWorkspace.shared.open(url) }
+    }
+
+    /// `AEDeterminePermissionToAutomateTarget` blocks (until the user answers, when asking), so it runs off
+    /// the caller's thread.
+    private static func determinePermission(for browser: Browser, askingIfNeeded: Bool) async -> OSStatus {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                let target = NSAppleEventDescriptor(bundleIdentifier: browser.bundleID)
+                let status = AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, askingIfNeeded)
+                if status != noErr {
+                    log.info("automation permission for \(browser.bundleID, privacy: .public): \(status)")
+                }
+                continuation.resume(returning: status)
             }
         }
     }
